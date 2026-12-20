@@ -1,4 +1,4 @@
--- LXD Traffic Takeover v0.14 - full traffic orbit and persistent player control
+-- LXD Traffic Takeover v0.16 - full traffic orbit and persistent player control
 local M = {}
 
 local MAX_DISTANCE = 30 -- meters
@@ -503,6 +503,56 @@ function M.setEffectRadius(radius)
   end
   effectRadius = math.max(5, math.min(100, value))
   pushState()
+end
+
+function M.dropVehiclesOnPlayer(count)
+  local player = be:getPlayerVehicle(0)
+  if not player then
+    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle before dropping cars.')
+    return
+  end
+
+  local requested = math.max(1, math.min(65, math.floor(tonumber(count) or 15)))
+  local playerPos = player:getPosition()
+  if not playerPos then
+    log('W', 'LXD_TrafficTakeover', 'Could not read the player vehicle position.')
+    return
+  end
+  local targets = {}
+  for _, vehicle in ipairs(getAllVehicles(player:getID())) do
+    local pos = vehicle:getPosition()
+    if pos then
+      local dx, dy, dz = pos.x - playerPos.x, pos.y - playerPos.y, pos.z - playerPos.z
+      targets[#targets + 1] = {vehicle = vehicle, distance2 = dx * dx + dy * dy + dz * dz}
+    end
+  end
+
+  table.sort(targets, function(a, b)
+    return a.distance2 < b.distance2
+  end)
+
+  local dropCount = math.min(requested, #targets)
+  if dropCount == 0 then
+    log('I', 'LXD_TrafficTakeover', 'No spawned vehicles are available to drop.')
+    return
+  end
+
+  for i = 1, dropCount do
+    local vehicle = targets[i].vehicle
+    local gridIndex = i - 1
+    local column = gridIndex % 5
+    local row = math.floor(gridIndex / 5) % 5
+    local layer = math.floor(gridIndex / 25)
+    local x = playerPos.x + (column - 2) * 3.5
+    local y = playerPos.y + (row - 2) * 3.5
+    local z = playerPos.z + 18 + layer * 6
+
+    vehicle:queueLuaCommand('ai.setMode("disabled")')
+    removeFromTrafficManager(vehicle:getID())
+    vehicle:setPositionRotation(x, y, z, 0, 0, 0, 1)
+  end
+
+  log('I', 'LXD_TrafficTakeover', 'Dropped ' .. dropCount .. ' spawned vehicle(s) above you.')
 end
 
 function M.toggleCarTornado(enabled)

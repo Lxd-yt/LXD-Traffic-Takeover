@@ -9,6 +9,7 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
       scope.forceFieldMode = 'repel';
       scope.forceFieldStrength = 1;
       scope.effectRadius = 30;
+      scope.vehicleDropCount = 15;
       scope.trafficFrozen = false;
       scope.carTornado = false;
       scope.chaosRoulette = false;
@@ -31,6 +32,10 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
 
       scope.updateEffectRadius = function() {
         callLua('setEffectRadius(' + Number(scope.effectRadius) + ')');
+      };
+
+      scope.dropVehiclesOnPlayer = function() {
+        callLua('dropVehiclesOnPlayer(' + Number(scope.vehicleDropCount) + ')');
       };
 
       scope.runAction = function(action) {
