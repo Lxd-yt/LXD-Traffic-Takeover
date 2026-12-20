@@ -1,4 +1,4 @@
--- LXD Traffic Takeover v0.10 - force field and timed prop-drop controls
+-- LXD Traffic Takeover v0.11 - tabbed mayhem controls
 local M = {}
 
 local MAX_DISTANCE = 30 -- meters
@@ -21,17 +21,26 @@ local forceField = {
   strength = 1
 }
 
-local dropper = {
+local trafficFrozen = false
+local carTornado = {
   enabled = false,
-  amount = 3,
-  interval = 2,
-  model = 'trashbin',
   elapsed = 0,
-  spawned = {}
+  remaining = 0
 }
+local chaosRoulette = {
+  enabled = false,
+  elapsed = 0,
+  interval = 10
+}
+local frozenVehicles = {}
+local resetGuard = {}
+local chaosMeter = 0
 
-local MAX_DROPPED_PROPS = 50
-local PROP_LIFETIME = 30
+local CHAOS_RADIUS = 40
+local telemetryElapsed = 0
+
+local findNearestVehicle
+local applyMoodToVehicle
 
 local function nowSec()
   if os and os.clock then
@@ -53,10 +62,11 @@ local function pushState()
       forceFieldEnabled = forceField.enabled,
       forceFieldMode = forceField.mode,
       forceFieldStrength = forceField.strength,
-      dropperEnabled = dropper.enabled,
-      dropAmount = dropper.amount,
-      dropInterval = dropper.interval,
-      dropModel = dropper.model
+      trafficFrozen = trafficFrozen,
+      carTornado = carTornado.enabled,
+      chaosRoulette = chaosRoulette.enabled,
+      chaosMeter = chaosMeter,
+      activeEffects = M.getActiveEffects and M.getActiveEffects() or {}
     })
   end
 end
@@ -108,58 +118,144 @@ local function updateForceFieldMultiplier()
   end
 end
 
-local function spawnDropProp(player)
-  if #dropper.spawned >= MAX_DROPPED_PROPS then return false end
-  if not core_vehicles or type(core_vehicles.spawnNewVehicle) ~= 'function' then
-    if extensions and extensions.load then extensions.load('core_vehicles') end
-  end
-  if not core_vehicles or type(core_vehicles.spawnNewVehicle) ~= 'function' then
-    log('W', 'LXD_TrafficTakeover', 'BeamNG prop spawning is unavailable.')
-    return false
-  end
-
-  local pos = player:getPosition() + player:getDirectionVector() * 5 + vec3(0, 0, 12)
-  local prop = core_vehicles.spawnNewVehicle(dropper.model, {
-    pos = pos,
-    rot = quat(0, 0, 0, 1),
-    autoEnterVehicle = false
-  })
-  if not prop then
-    log('W', 'LXD_TrafficTakeover', 'Failed to spawn prop model: ' .. dropper.model)
-    return false
-  end
-
-  table.insert(dropper.spawned, {
-    id = prop:getID(),
-    age = 0
-  })
-  return true
-end
-
-local function updateDropper(dtSim, player)
-  for i = #dropper.spawned, 1, -1 do
-    local item = dropper.spawned[i]
-    item.age = item.age + dtSim
-    if item.age >= PROP_LIFETIME then
-      local prop = be:getObjectByID(item.id)
-      if prop then prop:delete() end
-      table.remove(dropper.spawned, i)
+local function getVehiclesInRadius(center, radius, excludeId)
+  local vehicles = {}
+  local radius2 = radius * radius
+  for i = 0, be:getObjectCount() - 1 do
+    local veh = be:getObject(i)
+    if veh and veh:getID() ~= excludeId then
+      local pos = veh:getPosition()
+      if pos then
+        local dx, dy, dz = pos.x - center.x, pos.y - center.y, pos.z - center.z
+        local dist2 = dx * dx + dy * dy + dz * dz
+        if dist2 <= radius2 then
+          vehicles[#vehicles + 1] = {vehicle = veh, x = dx, y = dy, z = dz, dist2 = dist2}
+        end
+      end
     end
   end
+  return vehicles
+end
 
-  if not dropper.enabled or not player then return end
-  dropper.elapsed = dropper.elapsed + dtSim
-  if dropper.elapsed < dropper.interval then return end
+local function sendBodyImpulse(veh, x, y, z, duration)
+  if not veh then return end
+  veh:queueLuaCommand(string.format(
+    'if thrusters and thrusters.applyImpulseBody then thrusters.applyImpulseBody(vec3(%.2f,%.2f,%.2f),%.3f) end',
+    x, y, z, duration or 0.12))
+end
 
-  dropper.elapsed = 0
-  for _ = 1, dropper.amount do
-    if not spawnDropProp(player) then
-      if #dropper.spawned >= MAX_DROPPED_PROPS then
-        log('W', 'LXD_TrafficTakeover', 'Prop dropper reached its 50-prop safety limit.')
-        dropper.enabled = false
-        pushState()
+local function sendWorldImpulse(veh, x, y, z, duration)
+  local forward = veh:getDirectionVector()
+  local rightX, rightY = forward.y, -forward.x
+  local localX = x * rightX + y * rightY
+  local localY = x * forward.x + y * forward.y
+  sendBodyImpulse(veh, localX, localY, z, duration)
+end
+
+local function updateChaosMeter()
+  local effects = 0
+  if forceField.enabled then effects = effects + 1 end
+  if trafficFrozen then effects = effects + 1 end
+  if carTornado.enabled then effects = effects + 1 end
+  if chaosRoulette.enabled then effects = effects + 1 end
+  local player = be:getPlayerVehicle(0)
+  local nearbyCount = player and #getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID()) or 0
+  chaosMeter = math.min(100, effects * 15 + math.min(nearbyCount, 10) * 5)
+end
+
+function M.getActiveEffects()
+  local effects = {}
+  if trafficFrozen then effects[#effects + 1] = 'Traffic Freeze' end
+  if carTornado.enabled then effects[#effects + 1] = 'Car Tornado' end
+  if chaosRoulette.enabled then effects[#effects + 1] = 'Chaos Roulette' end
+  if forceField.enabled then effects[#effects + 1] = 'Force Field: ' .. forceField.mode end
+  return effects
+end
+
+local function setTrafficFrozen(enabled)
+  trafficFrozen = enabled == true
+  local player = be:getPlayerVehicle(0)
+  local playerId = player and player:getID() or -1
+
+  if trafficFrozen then
+    frozenVehicles = {}
+    for i = 0, be:getObjectCount() - 1 do
+      local veh = be:getObject(i)
+      if veh and veh:getID() ~= playerId then
+        frozenVehicles[veh:getID()] = true
+        veh:queueLuaCommand('ai.setMode("disabled")')
       end
-      break
+    end
+  else
+    for id in pairs(frozenVehicles) do
+      local veh = be:getObjectByID(id)
+      if veh and (not player or id ~= playerId) then
+        applyMoodToVehicle(veh, state.mood)
+      end
+    end
+    frozenVehicles = {}
+  end
+end
+
+local function yeetVehicle(veh)
+  sendBodyImpulse(veh, 0, 0, 900000, 0.15)
+end
+
+local function triggerShockwave()
+  local player = be:getPlayerVehicle(0)
+  if not player then return end
+  for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
+    local dist = math.sqrt(item.dist2)
+    if dist > 0.1 then
+      sendWorldImpulse(item.vehicle, item.x / dist * 650000, item.y / dist * 650000, 180000, 0.12)
+    end
+  end
+end
+
+local function triggerTrafficPanic()
+  local player = be:getPlayerVehicle(0)
+  if not player then return end
+  for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
+    item.vehicle:queueLuaCommand('ai.setMode("flee")')
+  end
+end
+
+local function triggerRandomChaosEffect()
+  local effects = {'yeet', 'panic', 'shockwave', 'freeze', 'tornado'}
+  local choice = effects[math.random(1, #effects)]
+  if choice == 'yeet' then
+    local player = be:getPlayerVehicle(0)
+    local nearest = player and findNearestVehicle(player)
+    if nearest then yeetVehicle(nearest) end
+  elseif choice == 'panic' then
+    triggerTrafficPanic()
+  elseif choice == 'shockwave' then
+    triggerShockwave()
+  elseif choice == 'freeze' then
+    setTrafficFrozen(not trafficFrozen)
+  else
+    carTornado.enabled = true
+    carTornado.remaining = 5
+    carTornado.elapsed = 0
+  end
+  log('I', 'LXD_TrafficTakeover', 'Chaos Roulette triggered: ' .. choice)
+end
+
+local function updateCarTornado(dt, player)
+  if not carTornado.enabled then return end
+  carTornado.remaining = carTornado.remaining - dt
+  carTornado.elapsed = carTornado.elapsed + dt
+  if carTornado.remaining <= 0 then
+    carTornado.enabled = false
+    return
+  end
+  if carTornado.elapsed < 0.35 or not player then return end
+  carTornado.elapsed = 0
+  for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
+    local dist = math.sqrt(item.dist2)
+    if dist > 0.1 then
+      local strength = math.min(500000, 180000 + dist * 5000)
+      sendWorldImpulse(item.vehicle, -item.y / dist * strength, item.x / dist * strength, 50000, 0.1)
     end
   end
 end
@@ -179,7 +275,7 @@ local function callFunstuff(action)
   return true
 end
 
-local function findNearestVehicle(player)
+findNearestVehicle = function(player)
   local pos = player:getPosition()
   if not pos then return nil, nil end
 
@@ -207,7 +303,7 @@ local function findNearestVehicle(player)
   return nil, nil
 end
 
-local function applyMoodToVehicle(veh, mood)
+applyMoodToVehicle = function(veh, mood)
   if not veh then return end
   if mood == 'flee' then
     veh:queueLuaCommand('ai.setMode("flee")')
@@ -218,25 +314,17 @@ local function applyMoodToVehicle(veh, mood)
   end
 end
 
-function M.takeNearest()
-  local player = be:getPlayerVehicle(0)
-  if not player then
-    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle first.')
-    return
-  end
-
+local function takeVehicle(best, player)
   local playerId = player:getID()
   if not state.originalVehId then
     state.originalVehId = playerId
   end
 
-  local best, dist = findNearestVehicle(player)
   if not best then
     state.nearestId = nil
     state.nearestDist = nil
     pushState()
-    log('I', 'LXD_TrafficTakeover', 'No other vehicle within 30m.')
-    return
+    return false
   end
 
   local bestId = best:getID()
@@ -270,6 +358,39 @@ function M.takeNearest()
 
   pushState()
   log('I', 'LXD_TrafficTakeover', string.format('Took over #%d (streak %d).', bestId, state.streak))
+  return true
+end
+
+function M.takeNearest()
+  local player = be:getPlayerVehicle(0)
+  if not player then
+    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle first.')
+    return
+  end
+
+  local best = findNearestVehicle(player)
+  if not best then
+    state.nearestId = nil
+    state.nearestDist = nil
+    pushState()
+    log('I', 'LXD_TrafficTakeover', 'No other vehicle within 30m.')
+    return
+  end
+  takeVehicle(best, player)
+end
+
+function M.takeRandom()
+  local player = be:getPlayerVehicle(0)
+  if not player then
+    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle first.')
+    return
+  end
+  local nearby = getVehiclesInRadius(player:getPosition(), MAX_DISTANCE, player:getID())
+  if #nearby == 0 then
+    log('I', 'LXD_TrafficTakeover', 'No vehicles within 30m to take over.')
+    return
+  end
+  takeVehicle(nearby[math.random(1, #nearby)].vehicle, player)
 end
 
 function M.returnToOriginal()
@@ -316,23 +437,70 @@ function M.setForceField(mode, enabled, strength)
       gameplay_forceField.deactivate()
     end
   end
+  updateChaosMeter()
   pushState()
 end
 
-function M.setDropper(enabled, amount, interval, model)
-  if amount ~= nil then
-    dropper.amount = math.floor(math.max(1, math.min(10, tonumber(amount) or dropper.amount)))
+function M.setTrafficFrozen(enabled)
+  setTrafficFrozen(enabled)
+  updateChaosMeter()
+  pushState()
+end
+
+function M.toggleTrafficFrozen()
+  M.setTrafficFrozen(not trafficFrozen)
+end
+
+function M.yeetNearest()
+  local player = be:getPlayerVehicle(0)
+  local nearest = player and findNearestVehicle(player)
+  if nearest then
+    yeetVehicle(nearest)
+  else
+    log('I', 'LXD_TrafficTakeover', 'No nearby vehicle to yeet.')
   end
-  if interval ~= nil then
-    dropper.interval = math.max(0.5, math.min(10, tonumber(interval) or dropper.interval))
+end
+
+function M.toggleCarTornado(enabled)
+  carTornado.enabled = enabled == true
+  carTornado.remaining = carTornado.enabled and 8 or 0
+  carTornado.elapsed = 0
+  updateChaosMeter()
+  pushState()
+end
+
+function M.shockwave()
+  triggerShockwave()
+end
+
+function M.trafficPanic()
+  triggerTrafficPanic()
+end
+
+function M.setChaosRoulette(enabled)
+  chaosRoulette.enabled = enabled == true
+  chaosRoulette.elapsed = 0
+  updateChaosMeter()
+  pushState()
+end
+
+function M.emergencyStop()
+  M.setChaosRoulette(false)
+  M.toggleCarTornado(false)
+  M.setTrafficFrozen(false)
+  if forceField.enabled then
+    M.setForceField(forceField.mode, false, forceField.strength)
   end
-  if model == 'trashbin' or model == 'streetlight' then
-    dropper.model = model
+  local player = be:getPlayerVehicle(0)
+  local playerId = player and player:getID() or -1
+  for i = 0, be:getObjectCount() - 1 do
+    local veh = be:getObject(i)
+    if veh and veh:getID() ~= playerId then
+      applyMoodToVehicle(veh, state.mood)
+    end
   end
-  if enabled ~= nil then
-    dropper.enabled = enabled == true
-    dropper.elapsed = 0
-  end
+  resetGuard = {}
+  updateChaosMeter()
   pushState()
 end
 
@@ -378,6 +546,7 @@ function M.onVehicleResetted(id)
   local player = be:getPlayerVehicle(0)
   if player and player:getID() == id then
     player:queueLuaCommand('ai.setMode("disabled")')
+    resetGuard = {vehicleId = id, remaining = 1.5, elapsed = 0}
   end
 end
 
@@ -420,18 +589,43 @@ function M.pulseTraffic()
   log('I', 'LXD_TrafficTakeover', 'Triggered traffic surge pulse.')
 end
 
-function M.onUpdate(dtReal)
+function M.onUpdate(dtReal, dtSim)
+  local dt = math.max(0, math.min(tonumber(dtSim) or tonumber(dtReal) or 0, 0.1))
   local player = be:getPlayerVehicle(0)
-  updateDropper(dtReal or 0, player)
-  if not player then return end
+  updateCarTornado(dt, player)
 
+  if chaosRoulette.enabled then
+    chaosRoulette.elapsed = chaosRoulette.elapsed + dt
+    if chaosRoulette.elapsed >= chaosRoulette.interval then
+      chaosRoulette.elapsed = chaosRoulette.elapsed - chaosRoulette.interval
+      triggerRandomChaosEffect()
+    end
+  end
+
+  if resetGuard.vehicleId then
+    resetGuard.remaining = resetGuard.remaining - dt
+    resetGuard.elapsed = resetGuard.elapsed + dt
+    if resetGuard.elapsed >= 0.2 then
+      resetGuard.elapsed = 0
+      local resetVehicle = be:getPlayerVehicle(0)
+      if resetVehicle and resetVehicle:getID() == resetGuard.vehicleId then
+        resetVehicle:queueLuaCommand('ai.setMode("disabled")')
+      end
+    end
+    if resetGuard.remaining <= 0 then resetGuard = {} end
+  end
+
+  if not player then return end
   local best, dist = findNearestVehicle(player)
   local newNearestId = best and best:getID() or nil
   local newDist = dist and math.floor(dist) or nil
 
-  if newNearestId ~= state.nearestId or newDist ~= state.nearestDist then
+  telemetryElapsed = telemetryElapsed + dt
+  if newNearestId ~= state.nearestId or newDist ~= state.nearestDist or telemetryElapsed >= 0.5 then
     state.nearestId = newNearestId
     state.nearestDist = newDist
+    telemetryElapsed = 0
+    updateChaosMeter()
     pushState()
   end
 end
@@ -442,16 +636,15 @@ function M.getState()
 end
 
 function M.onClientEndMission()
-  dropper.enabled = false
-  for i = #dropper.spawned, 1, -1 do
-    local prop = be:getObjectByID(dropper.spawned[i].id)
-    if prop then prop:delete() end
-    table.remove(dropper.spawned, i)
-  end
   if forceField.enabled and gameplay_forceField then
     gameplay_forceField.deactivate()
   end
   forceField.enabled = false
+  trafficFrozen = false
+  carTornado.enabled = false
+  chaosRoulette.enabled = false
+  frozenVehicles = {}
+  resetGuard = {}
 end
 
 return M

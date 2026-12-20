@@ -8,10 +8,12 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
       scope.forceFieldEnabled = false;
       scope.forceFieldMode = 'repel';
       scope.forceFieldStrength = 1;
-      scope.dropperEnabled = false;
-      scope.dropAmount = 3;
-      scope.dropInterval = 2;
-      scope.dropModel = 'trashbin';
+      scope.trafficFrozen = false;
+      scope.carTornado = false;
+      scope.chaosRoulette = false;
+      scope.chaosMeter = 0;
+      scope.activeEffects = [];
+      scope.activeTab = 'mayhem';
 
       function callLua(expression) {
         bngApi.engineLua("extensions.load('lxdTrafficTakeover'); extensions.lxdTrafficTakeover." + expression);
@@ -26,12 +28,35 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
         callLua("setForceField('" + scope.forceFieldMode + "'," + scope.forceFieldEnabled + ',' + Number(scope.forceFieldStrength) + ')');
       };
 
-      scope.updateDropper = function() {
-        callLua("setDropper(" + scope.dropperEnabled + ',' + Number(scope.dropAmount) + ',' + Number(scope.dropInterval) + ",'" + scope.dropModel + "')");
-      };
-
       scope.runAction = function(action) {
         callLua(action + '()');
+      };
+
+      scope.selectTab = function(tab) {
+        scope.activeTab = tab;
+      };
+
+      scope.toggleTrafficFreeze = function() {
+        scope.trafficFrozen = !scope.trafficFrozen;
+        callLua('setTrafficFrozen(' + scope.trafficFrozen + ')');
+      };
+
+      scope.toggleTornado = function() {
+        scope.carTornado = !scope.carTornado;
+        callLua('toggleCarTornado(' + scope.carTornado + ')');
+      };
+
+      scope.toggleRoulette = function() {
+        scope.chaosRoulette = !scope.chaosRoulette;
+        callLua('setChaosRoulette(' + scope.chaosRoulette + ')');
+      };
+
+      scope.emergencyStop = function() {
+        scope.trafficFrozen = false;
+        scope.carTornado = false;
+        scope.chaosRoulette = false;
+        scope.forceFieldEnabled = false;
+        callLua('emergencyStop()');
       };
 
       scope.$on('LXDTakeoverState', function(_, data) {
@@ -45,17 +70,12 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
           scope.forceFieldEnabled = data.forceFieldEnabled === true;
           scope.forceFieldMode = data.forceFieldMode || 'repel';
           scope.forceFieldStrength = data.forceFieldStrength || 1;
-          scope.dropperEnabled = data.dropperEnabled === true;
-          scope.dropAmount = data.dropAmount || 3;
-          scope.dropInterval = data.dropInterval || 2;
-          scope.dropModel = data.dropModel || 'trashbin';
+          scope.trafficFrozen = data.trafficFrozen === true;
+          scope.carTornado = data.carTornado === true;
+          scope.chaosRoulette = data.chaosRoulette === true;
+          scope.chaosMeter = data.chaosMeter || 0;
+          scope.activeEffects = data.activeEffects || [];
         });
-      });
-
-      scope.$on('$destroy', function() {
-        if (scope.dropperEnabled) {
-          callLua('setDropper(false)');
-        }
       });
 
       callLua('getState()');

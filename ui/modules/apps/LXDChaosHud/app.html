@@ -4,31 +4,37 @@
       box-sizing: border-box;
       padding: 12px;
       color: #f3f5f8;
-      background: rgba(15, 19, 26, 0.92);
-      border: 1px solid rgba(93, 196, 255, 0.55);
+      background: rgba(15, 19, 26, 0.94);
+      border: 1px solid rgba(146, 98, 255, 0.65);
       border-radius: 8px;
       font: 13px/1.35 sans-serif;
-      min-width: 230px;
+      width: 100%;
+      max-height: 100%;
+      overflow-y: auto;
     }
     .lxd-chaos-hud h3 {
       margin: 0 0 8px;
-      color: #65c7ff;
-      font-size: 15px;
+      color: #c69cff;
+      font-size: 16px;
     }
-    .lxd-chaos-hud .lxd-status {
-      margin-bottom: 9px;
+    .lxd-chaos-hud .lxd-status,
+    .lxd-chaos-hud .lxd-effects {
+      margin-bottom: 8px;
       color: #b7c1cc;
     }
+    .lxd-chaos-hud .lxd-tabs,
     .lxd-chaos-hud .lxd-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px;
       margin: 8px 0;
     }
-    .lxd-chaos-hud .lxd-controls {
+    .lxd-chaos-hud .lxd-tabs {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .lxd-chaos-hud .lxd-panel {
       display: grid;
-      gap: 5px;
-      margin-top: 10px;
+      gap: 7px;
     }
     .lxd-chaos-hud label {
       display: flex;
@@ -39,14 +45,8 @@
     .lxd-chaos-hud input[type="range"] {
       width: 100%;
     }
-    .lxd-chaos-hud select {
-      padding: 5px;
-      color: #f3f5f8;
-      background: #293746;
-      border: 1px solid #465b70;
-    }
     .lxd-chaos-hud button {
-      padding: 7px 6px;
+      padding: 7px 5px;
       color: #f3f5f8;
       background: #293746;
       border: 1px solid #465b70;
@@ -54,21 +54,86 @@
       cursor: pointer;
     }
     .lxd-chaos-hud button:hover {
-      background: #36506a;
+      background: #493764;
     }
     .lxd-chaos-hud button.lxd-active {
-      background: #12618d;
+      background: #6537a6;
+      border-color: #b58aff;
+    }
+    .lxd-chaos-hud button.lxd-emergency {
+      color: #fff;
+      background: #9c252f;
+      border-color: #ed6670;
+      font-weight: bold;
+    }
+    .lxd-chaos-hud .lxd-meter {
+      height: 12px;
+      overflow: hidden;
+      background: #202630;
+      border-radius: 6px;
+    }
+    .lxd-chaos-hud .lxd-meter-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #39d9ed, #a345f5, #ff3d6e);
+      transition: width 180ms ease-out;
+    }
+    .lxd-chaos-hud ul {
+      margin: 0;
+      padding-left: 18px;
     }
   </style>
-  <h3>LXD Chaos</h3>
+  <h3>LXD MAYHEM</h3>
   <div class="lxd-status">{{nearestText}}</div>
-  <div class="lxd-grid">
-    <button ng-click="runAction('boostPlayer')">Boost</button>
-    <button ng-click="runAction('launchPlayer')">Launch</button>
-    <button ng-click="runAction('fireVehicleGun')">Explode Nearby</button>
-    <button ng-click="runAction('pulseTraffic')">Traffic Surge</button>
+  <div class="lxd-tabs">
+    <button ng-click="selectTab('mayhem')" ng-class="{'lxd-active': activeTab === 'mayhem'}">Mayhem</button>
+    <button ng-click="selectTab('traffic')" ng-class="{'lxd-active': activeTab === 'traffic'}">Traffic</button>
+    <button ng-click="selectTab('takeover')" ng-class="{'lxd-active': activeTab === 'takeover'}">Takeover</button>
+    <button ng-click="selectTab('player')" ng-class="{'lxd-active': activeTab === 'player'}">Player</button>
   </div>
-  <div class="lxd-controls">
+
+  <div class="lxd-panel" ng-show="activeTab === 'mayhem'">
+    <label><strong>Chaos Meter</strong><strong>{{chaosMeter}}%</strong></label>
+    <div class="lxd-meter"><div class="lxd-meter-fill" ng-style="{width: chaosMeter + '%'}"></div></div>
+    <div class="lxd-effects">
+      <strong>Active effects</strong>
+      <span ng-if="!activeEffects.length">None</span>
+      <ul ng-if="activeEffects.length">
+        <li ng-repeat="effect in activeEffects track by $index">{{effect}}</li>
+      </ul>
+    </div>
+    <button ng-click="toggleRoulette()" ng-class="{'lxd-active': chaosRoulette}">
+      {{chaosRoulette ? 'Stop Chaos Roulette' : 'Start Chaos Roulette (10s)'}}
+    </button>
+    <button ng-click="runAction('yeetNearest')">Vehicle Yeet</button>
+    <button ng-click="toggleTornado()" ng-class="{'lxd-active': carTornado}">
+      {{carTornado ? 'Stop Car Tornado' : 'Car Tornado'}}
+    </button>
+    <button ng-click="runAction('shockwave')">Shockwave</button>
+    <button class="lxd-emergency" ng-click="emergencyStop()">EMERGENCY STOP</button>
+  </div>
+
+  <div class="lxd-panel" ng-show="activeTab === 'traffic'">
+    <button ng-click="toggleTrafficFreeze()" ng-class="{'lxd-active': trafficFrozen}">
+      {{trafficFrozen ? 'Resume Traffic' : 'Freeze Traffic'}}
+    </button>
+    <button ng-click="runAction('trafficPanic')">Traffic Panic</button>
+    <button ng-click="runAction('pulseTraffic')">Traffic Surge</button>
+    <p>Freeze pauses nearby traffic. Resume restores its current AI mood.</p>
+  </div>
+
+  <div class="lxd-panel" ng-show="activeTab === 'takeover'">
+    <button ng-click="runAction('takeNearest')">Take Nearest Vehicle</button>
+    <button ng-click="runAction('takeRandom')">Random Takeover</button>
+    <button ng-click="runAction('returnToOriginal')">Return to Original</button>
+    <button ng-click="runAction('cycleTrafficMood')">Cycle Traffic Mood</button>
+  </div>
+
+  <div class="lxd-panel" ng-show="activeTab === 'player'">
+    <div class="lxd-grid">
+      <button ng-click="runAction('boostPlayer')">Boost</button>
+      <button ng-click="runAction('launchPlayer')">Launch</button>
+      <button ng-click="runAction('fireVehicleGun')">Explode Nearby</button>
+    </div>
     <strong>Force Field</strong>
     <div class="lxd-grid">
       <button ng-click="forceFieldMode = 'repel'; updateForceField()"
@@ -76,35 +141,11 @@
       <button ng-click="forceFieldMode = 'attract'; updateForceField()"
               ng-class="{'lxd-active': forceFieldMode === 'attract'}">Attract</button>
     </div>
-    <label>
-      <span>Strength</span><span>{{forceFieldStrength | number:1}}</span>
-    </label>
+    <label><span>Strength</span><span>{{forceFieldStrength | number:1}}</span></label>
     <input type="range" min="0.1" max="5" step="0.1"
            ng-model="forceFieldStrength" ng-change="updateForceField()">
-    <button ng-click="setForceField(!forceFieldEnabled)"
-            ng-class="{'lxd-active': forceFieldEnabled}">
+    <button ng-click="setForceField(!forceFieldEnabled)" ng-class="{'lxd-active': forceFieldEnabled}">
       {{forceFieldEnabled ? 'Turn Force Field Off' : 'Turn Force Field On'}}
     </button>
-
-    <strong>Drop Props (trash bin / streetlight)</strong>
-    <select ng-model="dropModel" ng-change="updateDropper()">
-      <option value="trashbin">Trash bin</option>
-      <option value="streetlight">Streetlight</option>
-    </select>
-    <label>
-      <span>Amount each drop</span><span>{{dropAmount}}</span>
-    </label>
-    <input type="range" min="1" max="10" step="1"
-           ng-model="dropAmount" ng-change="updateDropper()">
-    <label>
-      <span>Interval</span><span>{{dropInterval | number:1}} sec</span>
-    </label>
-    <input type="range" min="0.5" max="10" step="0.5"
-           ng-model="dropInterval" ng-change="updateDropper()">
-    <button ng-click="dropperEnabled = !dropperEnabled; updateDropper()"
-            ng-class="{'lxd-active': dropperEnabled}">
-      {{dropperEnabled ? 'Stop Dropping' : 'Start Dropping'}}
-    </button>
-    <small>Auto-stops at 50 active props; spawned props are removed after 30 seconds.</small>
   </div>
 </div>
