@@ -1,4 +1,4 @@
--- LXD Traffic Takeover v0.11 - tabbed mayhem controls
+-- LXD Traffic Takeover v0.12 - stabilized traffic and mayhem controls
 local M = {}
 
 local MAX_DISTANCE = 30 -- meters
@@ -38,6 +38,12 @@ local chaosMeter = 0
 
 local CHAOS_RADIUS = 40
 local telemetryElapsed = 0
+local controlGuard = {
+  vehicleId = nil,
+  elapsed = 0
+}
+local freezeRefresh = 0
+local forceFieldLoadAttempted = false
 
 local findNearestVehicle
 local applyMoodToVehicle
@@ -66,6 +72,7 @@ local function pushState()
       carTornado = carTornado.enabled,
       chaosRoulette = chaosRoulette.enabled,
       chaosMeter = chaosMeter,
+      hijackCount = state.hijackCount,
       activeEffects = M.getActiveEffects and M.getActiveEffects() or {}
     })
   end
@@ -109,7 +116,8 @@ local function syncTrafficAnchor(newVehId)
 end
 
 local function updateForceFieldMultiplier()
-  if not gameplay_forceField and extensions and extensions.load then
+  if not gameplay_forceField and not forceFieldLoadAttempted and extensions and extensions.load then
+    forceFieldLoadAttempted = true
     extensions.load('gameplay_forceField')
   end
   if gameplay_forceField and gameplay_forceField.setForceMultiplier then
@@ -183,17 +191,34 @@ local function setTrafficFrozen(enabled)
       local veh = be:getObject(i)
       if veh and veh:getID() ~= playerId then
         frozenVehicles[veh:getID()] = true
-        veh:queueLuaCommand('ai.setMode("disabled")')
+        veh:queueLuaCommand('controller.setFreeze(1); ai.setMode("disabled")')
       end
     end
   else
     for id in pairs(frozenVehicles) do
       local veh = be:getObjectByID(id)
-      if veh and (not player or id ~= playerId) then
-        applyMoodToVehicle(veh, state.mood)
+      if veh then
+        veh:queueLuaCommand('controller.setFreeze(0)')
+        if not player or id ~= playerId then
+          applyMoodToVehicle(veh, state.mood)
+        end
       end
     end
     frozenVehicles = {}
+    freezeRefresh = 0
+  end
+end
+
+local function refreshFrozenTraffic(player)
+  if not trafficFrozen then return end
+  local playerId = player and player:getID() or -1
+  for i = 0, be:getObjectCount() - 1 do
+    local veh = be:getObject(i)
+    if veh and veh:getID() ~= playerId then
+      local id = veh:getID()
+      if not frozenVehicles[id] then frozenVehicles[id] = true end
+      veh:queueLuaCommand('controller.setFreeze(1); ai.setMode("disabled")')
+    end
   end
 end
 
@@ -216,7 +241,7 @@ local function triggerTrafficPanic()
   local player = be:getPlayerVehicle(0)
   if not player then return end
   for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
-    item.vehicle:queueLuaCommand('ai.setMode("flee")')
+    item.vehicle:queueLuaCommand('ai.setMode("flee"); ai.setAggression(1); ai.setSpeedMode("off"); ai.driveInLane("off"); ai.reset()')
   end
 end
 
@@ -249,7 +274,7 @@ local function updateCarTornado(dt, player)
     carTornado.enabled = false
     return
   end
-  if carTornado.elapsed < 0.35 or not player then return end
+  if carTornado.elapsed < 0.15 or not player then return end
   carTornado.elapsed = 0
   for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
     local dist = math.sqrt(item.dist2)
@@ -306,11 +331,11 @@ end
 applyMoodToVehicle = function(veh, mood)
   if not veh then return end
   if mood == 'flee' then
-    veh:queueLuaCommand('ai.setMode("flee")')
+    veh:queueLuaCommand('ai.setMode("flee"); ai.reset()')
   elseif mood == 'span' then
-    veh:queueLuaCommand('ai.setMode("span")')
+    veh:queueLuaCommand('ai.setMode("span"); ai.reset()')
   else
-    veh:queueLuaCommand('ai.setMode("traffic")')
+    veh:queueLuaCommand('ai.setMode("traffic"); ai.reset()')
   end
 end
 
@@ -331,10 +356,9 @@ local function takeVehicle(best, player)
 
   -- Keep the active player vehicle in the traffic registry so police can
   -- continue tracking it. Vehicles returned to AI are removed below.
-  best:queueLuaCommand('ai.setMode("disabled")')
+  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled"); ai.reset()')
   be:enterVehicle(0, best)
-  -- Reapply after seat change in case traffic hooks re-enable AI
-  best:queueLuaCommand('ai.setMode("disabled")')
+  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled"); ai.reset()')
 
   -- 2. Return previous car to AI traffic using current mood
   removeFromTrafficManager(playerId)
@@ -353,6 +377,8 @@ local function takeVehicle(best, player)
   state.lastHijackTime = t
   state.hijackCount = state.hijackCount + 1
   state.currentVehId = bestId
+  controlGuard.vehicleId = bestId
+  controlGuard.elapsed = 0
   state.nearestId = nil
   state.nearestDist = nil
 
@@ -411,9 +437,11 @@ function M.returnToOriginal()
     applyMoodToVehicle(current, state.mood)
   end
 
-  orig:queueLuaCommand('ai.setMode("disabled")')
+  orig:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled"); ai.reset()')
   be:enterVehicle(0, orig)
   state.currentVehId = state.originalVehId
+  controlGuard.vehicleId = state.originalVehId
+  controlGuard.elapsed = 0
   syncTrafficAnchor(state.originalVehId)
   pushState()
 end
@@ -463,7 +491,7 @@ end
 
 function M.toggleCarTornado(enabled)
   carTornado.enabled = enabled == true
-  carTornado.remaining = carTornado.enabled and 8 or 0
+  carTornado.remaining = carTornado.enabled and 15 or 0
   carTornado.elapsed = 0
   updateChaosMeter()
   pushState()
@@ -500,6 +528,8 @@ function M.emergencyStop()
     end
   end
   resetGuard = {}
+  controlGuard.vehicleId = playerId ~= -1 and playerId or nil
+  controlGuard.elapsed = 0
   updateChaosMeter()
   pushState()
 end
@@ -545,9 +575,28 @@ end
 function M.onVehicleResetted(id)
   local player = be:getPlayerVehicle(0)
   if player and player:getID() == id then
-    player:queueLuaCommand('ai.setMode("disabled")')
+    player:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
     resetGuard = {vehicleId = id, remaining = 1.5, elapsed = 0}
+    controlGuard.vehicleId = id
+    controlGuard.elapsed = 0
   end
+end
+
+function M.onVehicleSwitched()
+  local player = be:getPlayerVehicle(0)
+  if player then
+    state.currentVehId = player:getID()
+    controlGuard.vehicleId = player:getID()
+    controlGuard.elapsed = 0
+    player:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
+  end
+  if forceField.enabled then
+    updateForceFieldMultiplier()
+    if gameplay_forceField and gameplay_forceField.activate then
+      gameplay_forceField.activate()
+    end
+  end
+  pushState()
 end
 
 function M.cycleTrafficMood()
@@ -576,12 +625,16 @@ end
 function M.pulseTraffic()
   local player = be:getPlayerVehicle(0)
   if not player then return end
+  if trafficFrozen then
+    log('W', 'LXD_TrafficTakeover', 'Resume traffic before triggering a traffic surge.')
+    return
+  end
   local playerId = player:getID()
 
   for i = 0, be:getObjectCount() - 1 do
     local veh = be:getObject(i)
     if veh and veh:getID() ~= playerId then
-      veh:queueLuaCommand('ai.setSpeedMode("off"); controller.setFreeze(0)')
+      veh:queueLuaCommand('ai.setSpeedMode("off"); ai.reset()')
       veh:queueLuaCommand('if electrics then electrics.set_warn_signal(1) end')
       veh:queueLuaCommand('ai.setSpeed(38)') -- ~85 mph surge
     end
@@ -593,6 +646,22 @@ function M.onUpdate(dtReal, dtSim)
   local dt = math.max(0, math.min(tonumber(dtSim) or tonumber(dtReal) or 0, 0.1))
   local player = be:getPlayerVehicle(0)
   updateCarTornado(dt, player)
+
+  freezeRefresh = freezeRefresh + dt
+  if trafficFrozen and freezeRefresh >= 0.5 then
+    freezeRefresh = 0
+    refreshFrozenTraffic(player)
+  end
+
+  if player and controlGuard.vehicleId == player:getID() then
+    controlGuard.elapsed = controlGuard.elapsed + dt
+    if controlGuard.elapsed >= 0.3 then
+      controlGuard.elapsed = 0
+      player:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
+    end
+  elseif controlGuard.vehicleId and (not player or controlGuard.vehicleId ~= player:getID()) then
+    controlGuard.vehicleId = nil
+  end
 
   if chaosRoulette.enabled then
     chaosRoulette.elapsed = chaosRoulette.elapsed + dt
@@ -609,7 +678,7 @@ function M.onUpdate(dtReal, dtSim)
       resetGuard.elapsed = 0
       local resetVehicle = be:getPlayerVehicle(0)
       if resetVehicle and resetVehicle:getID() == resetGuard.vehicleId then
-        resetVehicle:queueLuaCommand('ai.setMode("disabled")')
+        resetVehicle:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
       end
     end
     if resetGuard.remaining <= 0 then resetGuard = {} end
@@ -645,6 +714,7 @@ function M.onClientEndMission()
   chaosRoulette.enabled = false
   frozenVehicles = {}
   resetGuard = {}
+  controlGuard = {vehicleId = nil, elapsed = 0}
 end
 
 return M

@@ -1,11 +1,12 @@
-LXD Traffic Takeover v0.11
+LXD Traffic Takeover v0.12
 
 What's new:
-- Removed prop-dropper controls and replaced the single-page HUD with tabs.
-- Added Chaos Roulette (random effect every 10 seconds), Traffic Freeze/Resume, Vehicle Yeet, Random Takeover, Shockwave, Car Tornado, and Traffic Panic.
-- Added an Emergency Stop, a Chaos Meter, and an active-effects list.
-- Fixed reset recovery by reapplying disabled AI to the current player vehicle briefly after reset.
-- Kept launch, boost, adjustable attraction/repulsion, and nearby-vehicle explosions.
+- Fixed takeover and reset behavior by repeatedly reasserting disabled AI on the player-controlled vehicle.
+- Traffic Freeze now physically pauses vehicles and periodically catches newly spawned traffic; resume explicitly unfreezes and restores AI.
+- Traffic Panic now configures flee AI aggression, speed, lane behavior, and plan reset.
+- Vehicle Yeet, Shockwave, and Car Tornado use the vehicle physics thruster impulse API; tornado pulses more frequently and lasts longer.
+- Retained the tabbed Chaos HUD, Chaos Roulette, Random Takeover, Emergency Stop, Chaos Meter, launch, boost, adjustable force field, and nearby-vehicle explosions.
+- Prop dropping remains removed.
 - Police can keep tracking the vehicle you take over.
 - Added Mayhem, Traffic, Takeover, and Player tabs to the LXD Chaos HUD app.
 - Vehicles you leave on AI are removed from BeamNG's managed traffic pool, so the traffic manager does not despawn them when you drive away.
