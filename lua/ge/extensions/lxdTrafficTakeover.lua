@@ -39,10 +39,8 @@ local chaosMeter = 0
 
 local CHAOS_RADIUS = 40
 local telemetryElapsed = 0
-local controlGuard = {vehicleId = nil, elapsed = 0, remaining = 0}
 local freezeRefresh = 0
 local forceFieldLoadAttempted = false
-local playerControlCheckElapsed = 0
 
 local findNearestVehicle
 local applyMoodToVehicle
@@ -369,11 +367,9 @@ local function takeVehicle(best, player)
 
   local bestId = best:getID()
 
-  -- Keep the active player vehicle in the traffic registry so police can
-  -- continue tracking it. Vehicles returned to AI are removed below.
-  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
   be:enterVehicle(0, best)
-  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
+  best:queueLuaCommand('ai.setMode("disabled")')
+  removeFromTrafficManager(bestId)
 
   -- 2. Return previous car to AI traffic using current mood
   removeFromTrafficManager(playerId)
@@ -392,9 +388,6 @@ local function takeVehicle(best, player)
   state.lastHijackTime = t
   state.hijackCount = state.hijackCount + 1
   state.currentVehId = bestId
-  controlGuard.vehicleId = bestId
-  controlGuard.elapsed = 0
-  controlGuard.remaining = 1.5
   state.nearestId = nil
   state.nearestDist = nil
 
@@ -453,12 +446,10 @@ function M.returnToOriginal()
     applyMoodToVehicle(current, state.mood)
   end
 
-  orig:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
   be:enterVehicle(0, orig)
+  orig:queueLuaCommand('ai.setMode("disabled")')
+  removeFromTrafficManager(state.originalVehId)
   state.currentVehId = state.originalVehId
-  controlGuard.vehicleId = state.originalVehId
-  controlGuard.elapsed = 0
-  controlGuard.remaining = 1.5
   syncTrafficAnchor(state.originalVehId)
   pushState()
 end
@@ -545,9 +536,6 @@ function M.emergencyStop()
     end
   end
   resetGuard = {}
-  controlGuard.vehicleId = nil
-  controlGuard.elapsed = 0
-  controlGuard.remaining = 0
   updateChaosMeter()
   pushState()
 end
@@ -593,11 +581,9 @@ end
 function M.onVehicleResetted(id)
   local player = be:getPlayerVehicle(0)
   if player and player:getID() == id then
-    player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
+    player:queueLuaCommand('ai.setMode("disabled")')
+    removeFromTrafficManager(id)
     resetGuard = {vehicleId = id, remaining = 0.8, elapsed = 0, retried = false}
-    controlGuard.vehicleId = id
-    controlGuard.elapsed = 0
-    controlGuard.remaining = 1.5
   end
 end
 
@@ -607,10 +593,8 @@ function M.onPursuitModeUpdate(targetId, data)
     return
   end
 
-  player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
-  controlGuard.vehicleId = targetId
-  controlGuard.elapsed = 0
-  controlGuard.remaining = 1.5
+  player:queueLuaCommand('ai.setMode("disabled")')
+  removeFromTrafficManager(targetId)
 end
 
 function M.onPursuitAction(targetId, action)
@@ -623,10 +607,8 @@ function M.onVehicleSwitched()
   local player = be:getPlayerVehicle(0)
   if player then
     state.currentVehId = player:getID()
-    controlGuard.vehicleId = player:getID()
-    controlGuard.elapsed = 0
-    player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
-    controlGuard.remaining = 1.5
+    player:queueLuaCommand('ai.setMode("disabled")')
+    removeFromTrafficManager(player:getID())
   end
   if forceField.enabled then
     updateForceFieldMultiplier()
@@ -691,16 +673,6 @@ function M.onUpdate(dtReal, dtSim)
     refreshFrozenTraffic(player)
   end
 
-  if player and controlGuard.vehicleId == player:getID() then
-    controlGuard.elapsed = controlGuard.elapsed + dt
-    if controlGuard.elapsed >= controlGuard.remaining then
-      player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
-      controlGuard.elapsed = 0
-    end
-  elseif controlGuard.vehicleId and (not player or controlGuard.vehicleId ~= player:getID()) then
-    controlGuard.vehicleId = nil
-  end
-
   if chaosRoulette.enabled then
     chaosRoulette.elapsed = chaosRoulette.elapsed + dt
     if chaosRoulette.elapsed >= chaosRoulette.interval then
@@ -716,7 +688,8 @@ function M.onUpdate(dtReal, dtSim)
       resetGuard.elapsed = 0
       local resetVehicle = be:getPlayerVehicle(0)
       if resetVehicle and resetVehicle:getID() == resetGuard.vehicleId then
-        resetVehicle:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
+        resetVehicle:queueLuaCommand('ai.setMode("disabled")')
+        removeFromTrafficManager(resetGuard.vehicleId)
       end
       resetGuard.retried = true
     end
@@ -753,7 +726,6 @@ function M.onClientEndMission()
   chaosRoulette.enabled = false
   frozenVehicles = {}
   resetGuard = {}
-  controlGuard = {vehicleId = nil, elapsed = 0, remaining = 0}
 end
 
 return M

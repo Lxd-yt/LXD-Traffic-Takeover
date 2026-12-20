@@ -1,9 +1,11 @@
-LXD Traffic Takeover v0.14
+LXD Traffic Takeover v0.15
 
 What's new:
+- Fixed player vehicles fighting traffic AI for control: entered vehicles are removed from the AI-managed traffic pool, and the repeating control watchdog was removed.
+- Reset and pursuit handling disable AI without repeatedly changing the vehicle controller or resetting the AI system.
 - Car Tornado now applies continuous orbital and lifting acceleration to all AI-managed traffic around the current player vehicle.
 - Shockwave now pushes every nearby vehicle within 100 meters outward.
-- Pursuit start/mode hooks and a lightweight AI-mode watchdog help keep police or traffic AI from reclaiming the controlled vehicle without repeatedly resetting vehicle AI.
+- Pursuit start/mode hooks reassert disabled AI when police pursuit begins.
 - Traffic spawn focus now uses BeamNG's public setFocus API; removed an invalid direct call to the traffic switch hook.
 - Retained the tabbed HUD, traffic controls, Chaos Roulette, Vehicle Yeet, Random Takeover, Emergency Stop, Chaos Meter, launch, boost, adjustable force field, and nearby-vehicle explosions.
 - Prop dropping remains removed.
