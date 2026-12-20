@@ -1,0 +1,34 @@
+{
+  "lxd_take_nearest_traffic": {
+    "order": 100,
+    "title": "LXD: Take nearest traffic car",
+    "desc": "Switch control to the nearest other spawned vehicle within 30 meters.",
+    "cat": "vehicle",
+    "ctx": "tlua",
+    "onDown": "extensions.load('lxdTrafficTakeover'); extensions.lxdTrafficTakeover.takeNearest()"
+  },
+  "lxd_return_original": {
+    "order": 101,
+    "title": "LXD: Return to original car",
+    "desc": "Switch back to the vehicle you started with.",
+    "cat": "vehicle",
+    "ctx": "tlua",
+    "onDown": "extensions.load('lxdTrafficTakeover'); extensions.lxdTrafficTakeover.returnToOriginal()"
+  },
+  "lxd_cycle_mood": {
+    "order": 102,
+    "title": "LXD: Cycle traffic mood",
+    "desc": "Switch AI traffic between traffic, span, and flee modes.",
+    "cat": "vehicle",
+    "ctx": "tlua",
+    "onDown": "extensions.load('lxdTrafficTakeover'); extensions.lxdTrafficTakeover.cycleTrafficMood()"
+  },
+  "lxd_pulse_traffic": {
+    "order": 103,
+    "title": "LXD: Traffic surge pulse",
+    "desc": "Send nearby AI cars into a brief speed surge with hazards on.",
+    "cat": "vehicle",
+    "ctx": "tlua",
+    "onDown": "extensions.load('lxdTrafficTakeover'); extensions.lxdTrafficTakeover.pulseTraffic()"
+  }
+}
