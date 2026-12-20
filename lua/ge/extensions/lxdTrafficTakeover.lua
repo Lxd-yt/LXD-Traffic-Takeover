@@ -1,7 +1,8 @@
--- LXD Traffic Takeover v0.13 - responsive player control and physics effects
+-- LXD Traffic Takeover v0.14 - full traffic orbit and persistent player control
 local M = {}
 
 local MAX_DISTANCE = 30 -- meters
+local SHOCKWAVE_RADIUS = 100
 local STREAK_WINDOW = 25 -- seconds to keep a hijack chain alive
 
 local state = {
@@ -41,6 +42,7 @@ local telemetryElapsed = 0
 local controlGuard = {vehicleId = nil, elapsed = 0, remaining = 0}
 local freezeRefresh = 0
 local forceFieldLoadAttempted = false
+local playerControlCheckElapsed = 0
 
 local findNearestVehicle
 local applyMoodToVehicle
@@ -83,31 +85,8 @@ local function removeFromTrafficManager(vehId)
 end
 
 local function syncTrafficAnchor(newVehId)
-  -- Re-anchor BeamNG's traffic manager to the newly hijacked vehicle so
-  -- subsequent spawns follow your current car rather than your first one.
-  if gameplay_traffic then
-    pcall(function()
-      if gameplay_traffic.setActiveVehicle then
-        gameplay_traffic.setActiveVehicle(newVehId)
-      end
-    end)
-    pcall(function()
-      if gameplay_traffic.queueTeleport then
-        -- No-op guard; keep pool intact while ensuring tracking refresh
-      end
-      if gameplay_traffic.onVehicleSwitched then
-        gameplay_traffic.onVehicleSwitched(newVehId)
-      end
-    end)
-  end
-
-  if scenetree and scenetree.findObject then
-    pcall(function()
-      local veh = be:getObjectByID(newVehId)
-      if veh and veh.setFieldValue then
-        -- Keeps traffic/spawner queries aligned with active player focus
-      end
-    end)
+  if gameplay_traffic and gameplay_traffic.setFocus then
+    gameplay_traffic.setFocus('vehicle', {vehId = newVehId})
   end
 end
 
@@ -136,6 +115,33 @@ local function getVehiclesInRadius(center, radius, excludeId)
           vehicles[#vehicles + 1] = {vehicle = veh, x = dx, y = dy, z = dz, dist2 = dist2}
         end
       end
+    end
+  end
+  return vehicles
+end
+
+local function getSpawnedAiTraffic(excludeId)
+  if not gameplay_traffic and extensions and extensions.load then
+    extensions.load('gameplay_traffic')
+  end
+
+  local vehicles = {}
+  if not gameplay_traffic then return vehicles end
+
+  local getIds = gameplay_traffic.getTrafficAiVehIds or gameplay_traffic.getTrafficList
+  if type(getIds) == 'function' then
+    for _, id in ipairs(getIds()) do
+      local veh = id ~= excludeId and be:getObjectByID(id) or nil
+      if veh then vehicles[#vehicles + 1] = veh end
+    end
+    return vehicles
+  end
+
+  local getData = gameplay_traffic.getTrafficData or gameplay_traffic.getTraffic
+  if type(getData) == 'function' then
+    for id, data in pairs(getData()) do
+      local veh = id ~= excludeId and data.isAi and be:getObjectByID(id) or nil
+      if veh then vehicles[#vehicles + 1] = veh end
     end
   end
   return vehicles
@@ -225,10 +231,11 @@ end
 local function triggerShockwave()
   local player = be:getPlayerVehicle(0)
   if not player then return end
-  for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
+  for _, item in ipairs(getVehiclesInRadius(player:getPosition(), SHOCKWAVE_RADIUS, player:getID())) do
     local dist = math.sqrt(item.dist2)
     if dist > 0.1 then
-      sendWorldImpulse(item.vehicle, item.x / dist * 28, item.y / dist * 28, 12, 0.3)
+      local strength = 10 + 28 * (1 - math.min(1, dist / SHOCKWAVE_RADIUS))
+      sendWorldImpulse(item.vehicle, item.x / dist * strength, item.y / dist * strength, 3, 0.35)
     end
   end
 end
@@ -268,15 +275,27 @@ local function updateCarTornado(dt, player)
   carTornado.elapsed = carTornado.elapsed + dt
   if carTornado.remaining <= 0 then
     carTornado.enabled = false
+    updateChaosMeter()
+    pushState()
     return
   end
   if carTornado.elapsed < 0.15 or not player then return end
   carTornado.elapsed = 0
-  for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
-    local dist = math.sqrt(item.dist2)
-    if dist > 0.1 then
-      local strength = math.min(35, 18 + dist * 0.4)
-      sendWorldImpulse(item.vehicle, -item.y / dist * strength, item.x / dist * strength, 4, 0.25)
+  local center = player:getPosition()
+  for _, vehicle in ipairs(getSpawnedAiTraffic(player:getID())) do
+    local pos = vehicle:getPosition()
+    if pos then
+      local dx, dy, dz = pos.x - center.x, pos.y - center.y, pos.z - center.z
+      local radius = math.sqrt(dx * dx + dy * dy)
+      if radius > 1 then
+        local targetRadius = 22
+        local radialAccel = math.max(-35, math.min(35, (targetRadius - radius) * 1.8))
+        local tangentialAccel = math.min(38, 22 * 22 / math.max(radius, 8))
+        local ax = dx / radius * radialAccel - dy / radius * tangentialAccel
+        local ay = dy / radius * radialAccel + dx / radius * tangentialAccel
+        local az = math.max(-15, math.min(32, 9.8 + (22 - dz) * 1.2))
+        sendWorldImpulse(vehicle, ax, ay, az, 0.22)
+      end
     end
   end
 end
@@ -375,7 +394,7 @@ local function takeVehicle(best, player)
   state.currentVehId = bestId
   controlGuard.vehicleId = bestId
   controlGuard.elapsed = 0
-  controlGuard.remaining = 0.8
+  controlGuard.remaining = 1.5
   state.nearestId = nil
   state.nearestDist = nil
 
@@ -439,7 +458,7 @@ function M.returnToOriginal()
   state.currentVehId = state.originalVehId
   controlGuard.vehicleId = state.originalVehId
   controlGuard.elapsed = 0
-  controlGuard.remaining = 0.8
+  controlGuard.remaining = 1.5
   syncTrafficAnchor(state.originalVehId)
   pushState()
 end
@@ -578,7 +597,25 @@ function M.onVehicleResetted(id)
     resetGuard = {vehicleId = id, remaining = 0.8, elapsed = 0, retried = false}
     controlGuard.vehicleId = id
     controlGuard.elapsed = 0
-    controlGuard.remaining = 0.8
+    controlGuard.remaining = 1.5
+  end
+end
+
+function M.onPursuitModeUpdate(targetId, data)
+  local player = be:getPlayerVehicle(0)
+  if not player or player:getID() ~= targetId or not data or (tonumber(data.mode) or 0) < 1 then
+    return
+  end
+
+  player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
+  controlGuard.vehicleId = targetId
+  controlGuard.elapsed = 0
+  controlGuard.remaining = 1.5
+end
+
+function M.onPursuitAction(targetId, action)
+  if action == 'start' then
+    M.onPursuitModeUpdate(targetId, {mode = 1})
   end
 end
 
@@ -589,7 +626,7 @@ function M.onVehicleSwitched()
     controlGuard.vehicleId = player:getID()
     controlGuard.elapsed = 0
     player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
-    controlGuard.remaining = 0.8
+    controlGuard.remaining = 1.5
   end
   if forceField.enabled then
     updateForceFieldMultiplier()
@@ -658,9 +695,7 @@ function M.onUpdate(dtReal, dtSim)
     controlGuard.elapsed = controlGuard.elapsed + dt
     if controlGuard.elapsed >= controlGuard.remaining then
       player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
-      controlGuard.vehicleId = nil
       controlGuard.elapsed = 0
-      controlGuard.remaining = 0
     end
   elseif controlGuard.vehicleId and (not player or controlGuard.vehicleId ~= player:getID()) then
     controlGuard.vehicleId = nil
