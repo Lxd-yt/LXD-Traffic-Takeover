@@ -1,4 +1,4 @@
--- LXD Traffic Takeover v0.12 - stabilized traffic and mayhem controls
+-- LXD Traffic Takeover v0.13 - responsive player control and physics effects
 local M = {}
 
 local MAX_DISTANCE = 30 -- meters
@@ -38,10 +38,7 @@ local chaosMeter = 0
 
 local CHAOS_RADIUS = 40
 local telemetryElapsed = 0
-local controlGuard = {
-  vehicleId = nil,
-  elapsed = 0
-}
+local controlGuard = {vehicleId = nil, elapsed = 0, remaining = 0}
 local freezeRefresh = 0
 local forceFieldLoadAttempted = false
 
@@ -72,7 +69,6 @@ local function pushState()
       carTornado = carTornado.enabled,
       chaosRoulette = chaosRoulette.enabled,
       chaosMeter = chaosMeter,
-      hijackCount = state.hijackCount,
       activeEffects = M.getActiveEffects and M.getActiveEffects() or {}
     })
   end
@@ -148,7 +144,7 @@ end
 local function sendBodyImpulse(veh, x, y, z, duration)
   if not veh then return end
   veh:queueLuaCommand(string.format(
-    'if thrusters and thrusters.applyImpulseBody then thrusters.applyImpulseBody(vec3(%.2f,%.2f,%.2f),%.3f) end',
+    'if thrusters and thrusters.applyAccel then thrusters.applyAccel(vec3(%.2f,%.2f,%.2f),%.3f) end',
     x, y, z, duration or 0.12))
 end
 
@@ -223,7 +219,7 @@ local function refreshFrozenTraffic(player)
 end
 
 local function yeetVehicle(veh)
-  sendBodyImpulse(veh, 0, 0, 900000, 0.15)
+  sendBodyImpulse(veh, 0, 0, 65, 0.45)
 end
 
 local function triggerShockwave()
@@ -232,7 +228,7 @@ local function triggerShockwave()
   for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
     local dist = math.sqrt(item.dist2)
     if dist > 0.1 then
-      sendWorldImpulse(item.vehicle, item.x / dist * 650000, item.y / dist * 650000, 180000, 0.12)
+      sendWorldImpulse(item.vehicle, item.x / dist * 28, item.y / dist * 28, 12, 0.3)
     end
   end
 end
@@ -279,8 +275,8 @@ local function updateCarTornado(dt, player)
   for _, item in ipairs(getVehiclesInRadius(player:getPosition(), CHAOS_RADIUS, player:getID())) do
     local dist = math.sqrt(item.dist2)
     if dist > 0.1 then
-      local strength = math.min(500000, 180000 + dist * 5000)
-      sendWorldImpulse(item.vehicle, -item.y / dist * strength, item.x / dist * strength, 50000, 0.1)
+      local strength = math.min(35, 18 + dist * 0.4)
+      sendWorldImpulse(item.vehicle, -item.y / dist * strength, item.x / dist * strength, 4, 0.25)
     end
   end
 end
@@ -356,9 +352,9 @@ local function takeVehicle(best, player)
 
   -- Keep the active player vehicle in the traffic registry so police can
   -- continue tracking it. Vehicles returned to AI are removed below.
-  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled"); ai.reset()')
+  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
   be:enterVehicle(0, best)
-  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled"); ai.reset()')
+  best:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
 
   -- 2. Return previous car to AI traffic using current mood
   removeFromTrafficManager(playerId)
@@ -379,6 +375,7 @@ local function takeVehicle(best, player)
   state.currentVehId = bestId
   controlGuard.vehicleId = bestId
   controlGuard.elapsed = 0
+  controlGuard.remaining = 0.8
   state.nearestId = nil
   state.nearestDist = nil
 
@@ -437,11 +434,12 @@ function M.returnToOriginal()
     applyMoodToVehicle(current, state.mood)
   end
 
-  orig:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled"); ai.reset()')
+  orig:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
   be:enterVehicle(0, orig)
   state.currentVehId = state.originalVehId
   controlGuard.vehicleId = state.originalVehId
   controlGuard.elapsed = 0
+  controlGuard.remaining = 0.8
   syncTrafficAnchor(state.originalVehId)
   pushState()
 end
@@ -528,8 +526,9 @@ function M.emergencyStop()
     end
   end
   resetGuard = {}
-  controlGuard.vehicleId = playerId ~= -1 and playerId or nil
+  controlGuard.vehicleId = nil
   controlGuard.elapsed = 0
+  controlGuard.remaining = 0
   updateChaosMeter()
   pushState()
 end
@@ -575,10 +574,11 @@ end
 function M.onVehicleResetted(id)
   local player = be:getPlayerVehicle(0)
   if player and player:getID() == id then
-    player:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
-    resetGuard = {vehicleId = id, remaining = 1.5, elapsed = 0}
+    player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
+    resetGuard = {vehicleId = id, remaining = 0.8, elapsed = 0, retried = false}
     controlGuard.vehicleId = id
     controlGuard.elapsed = 0
+    controlGuard.remaining = 0.8
   end
 end
 
@@ -588,7 +588,8 @@ function M.onVehicleSwitched()
     state.currentVehId = player:getID()
     controlGuard.vehicleId = player:getID()
     controlGuard.elapsed = 0
-    player:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
+    player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
+    controlGuard.remaining = 0.8
   end
   if forceField.enabled then
     updateForceFieldMultiplier()
@@ -655,9 +656,11 @@ function M.onUpdate(dtReal, dtSim)
 
   if player and controlGuard.vehicleId == player:getID() then
     controlGuard.elapsed = controlGuard.elapsed + dt
-    if controlGuard.elapsed >= 0.3 then
+    if controlGuard.elapsed >= controlGuard.remaining then
+      player:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
+      controlGuard.vehicleId = nil
       controlGuard.elapsed = 0
-      player:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
+      controlGuard.remaining = 0
     end
   elseif controlGuard.vehicleId and (not player or controlGuard.vehicleId ~= player:getID()) then
     controlGuard.vehicleId = nil
@@ -672,14 +675,15 @@ function M.onUpdate(dtReal, dtSim)
   end
 
   if resetGuard.vehicleId then
-    resetGuard.remaining = resetGuard.remaining - dt
     resetGuard.elapsed = resetGuard.elapsed + dt
-    if resetGuard.elapsed >= 0.2 then
+    resetGuard.remaining = resetGuard.remaining - dt
+    if resetGuard.elapsed >= 0.35 and not resetGuard.retried then
       resetGuard.elapsed = 0
       local resetVehicle = be:getPlayerVehicle(0)
       if resetVehicle and resetVehicle:getID() == resetGuard.vehicleId then
-        resetVehicle:queueLuaCommand('ai.setMode("disabled"); ai.reset()')
+        resetVehicle:queueLuaCommand('controller.setFreeze(0); ai.setMode("disabled")')
       end
+      resetGuard.retried = true
     end
     if resetGuard.remaining <= 0 then resetGuard = {} end
   end
@@ -714,7 +718,7 @@ function M.onClientEndMission()
   chaosRoulette.enabled = false
   frozenVehicles = {}
   resetGuard = {}
-  controlGuard = {vehicleId = nil, elapsed = 0}
+  controlGuard = {vehicleId = nil, elapsed = 0, remaining = 0}
 end
 
 return M

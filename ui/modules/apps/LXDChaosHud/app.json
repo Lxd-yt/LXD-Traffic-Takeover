@@ -3,7 +3,7 @@
   "appName": "lxdChaosHud",
   "directive": "lxdChaosHud",
   "author": "Lxd-yt",
-  "version": "0.12",
+  "version": "0.13",
   "description": "Vehicle takeover and chaos controls.",
   "domElement": "<lxd-chaos-hud></lxd-chaos-hud>",
   "css": {
