@@ -8,6 +8,7 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
       scope.forceFieldEnabled = false;
       scope.forceFieldMode = 'repel';
       scope.forceFieldStrength = 1;
+      scope.effectRadius = 30;
       scope.trafficFrozen = false;
       scope.carTornado = false;
       scope.chaosRoulette = false;
@@ -26,6 +27,10 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
 
       scope.updateForceField = function() {
         callLua("setForceField('" + scope.forceFieldMode + "'," + scope.forceFieldEnabled + ',' + Number(scope.forceFieldStrength) + ')');
+      };
+
+      scope.updateEffectRadius = function() {
+        callLua('setEffectRadius(' + Number(scope.effectRadius) + ')');
       };
 
       scope.runAction = function(action) {
@@ -70,6 +75,7 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
           scope.forceFieldEnabled = data.forceFieldEnabled === true;
           scope.forceFieldMode = data.forceFieldMode || 'repel';
           scope.forceFieldStrength = data.forceFieldStrength || 1;
+          scope.effectRadius = data.effectRadius || 30;
           scope.trafficFrozen = data.trafficFrozen === true;
           scope.carTornado = data.carTornado === true;
           scope.chaosRoulette = data.chaosRoulette === true;

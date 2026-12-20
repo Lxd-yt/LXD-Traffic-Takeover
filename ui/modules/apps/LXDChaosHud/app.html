@@ -84,6 +84,9 @@
   </style>
   <h3>LXD MAYHEM</h3>
   <div class="lxd-status">{{nearestText}}</div>
+  <label><span>Target radius (Yeet / Explode)</span><span>{{effectRadius | number:0}}m</span></label>
+  <input type="range" min="5" max="100" step="5"
+         ng-model="effectRadius" ng-change="updateEffectRadius()">
   <div class="lxd-tabs">
     <button ng-click="selectTab('mayhem')" ng-class="{'lxd-active': activeTab === 'mayhem'}">Mayhem</button>
     <button ng-click="selectTab('traffic')" ng-class="{'lxd-active': activeTab === 'traffic'}">Traffic</button>
@@ -104,7 +107,7 @@
     <button ng-click="toggleRoulette()" ng-class="{'lxd-active': chaosRoulette}">
       {{chaosRoulette ? 'Stop Chaos Roulette' : 'Start Chaos Roulette (10s)'}}
     </button>
-    <button ng-click="runAction('yeetNearest')">Vehicle Yeet</button>
+    <button ng-click="runAction('yeetNearest')">Yeet Vehicles in Radius</button>
     <button ng-click="toggleTornado()" ng-class="{'lxd-active': carTornado}">
       {{carTornado ? 'Stop Car Tornado' : 'Car Tornado'}}
     </button>

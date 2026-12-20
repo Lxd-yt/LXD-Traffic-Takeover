@@ -1,6 +1,8 @@
-LXD Traffic Takeover v0.15
+LXD Traffic Takeover v0.16
 
 What's new:
+- Car Tornado now affects every spawned vehicle, including parked cars outside the AI traffic manager.
+- Added a 5–100 meter target-radius slider for Yeet and Explode; both actions now affect every vehicle inside the selected radius.
 - Fixed player vehicles fighting traffic AI for control: entered vehicles are removed from the AI-managed traffic pool, and the repeating control watchdog was removed.
 - Reset and pursuit handling disable AI without repeatedly changing the vehicle controller or resetting the AI system.
 - Car Tornado now applies continuous orbital and lifting acceleration to all AI-managed traffic around the current player vehicle.

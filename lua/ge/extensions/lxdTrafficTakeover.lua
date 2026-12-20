@@ -16,6 +16,8 @@ local state = {
   nearestDist = nil
 }
 
+local effectRadius = 30
+
 local forceField = {
   enabled = false,
   mode = 'repel',
@@ -62,6 +64,7 @@ local function pushState()
       mood = state.mood,
       nearestId = state.nearestId,
       nearestDist = state.nearestDist,
+      effectRadius = effectRadius,
       forceFieldEnabled = forceField.enabled,
       forceFieldMode = forceField.mode,
       forceFieldStrength = forceField.strength,
@@ -118,28 +121,12 @@ local function getVehiclesInRadius(center, radius, excludeId)
   return vehicles
 end
 
-local function getSpawnedAiTraffic(excludeId)
-  if not gameplay_traffic and extensions and extensions.load then
-    extensions.load('gameplay_traffic')
-  end
-
+local function getAllVehicles(excludeId)
   local vehicles = {}
-  if not gameplay_traffic then return vehicles end
-
-  local getIds = gameplay_traffic.getTrafficAiVehIds or gameplay_traffic.getTrafficList
-  if type(getIds) == 'function' then
-    for _, id in ipairs(getIds()) do
-      local veh = id ~= excludeId and be:getObjectByID(id) or nil
-      if veh then vehicles[#vehicles + 1] = veh end
-    end
-    return vehicles
-  end
-
-  local getData = gameplay_traffic.getTrafficData or gameplay_traffic.getTraffic
-  if type(getData) == 'function' then
-    for id, data in pairs(getData()) do
-      local veh = id ~= excludeId and data.isAi and be:getObjectByID(id) or nil
-      if veh then vehicles[#vehicles + 1] = veh end
+  for i = 0, be:getObjectCount() - 1 do
+    local veh = be:getObject(i)
+    if veh and veh:getID() ~= excludeId then
+      vehicles[#vehicles + 1] = veh
     end
   end
   return vehicles
@@ -226,6 +213,14 @@ local function yeetVehicle(veh)
   sendBodyImpulse(veh, 0, 0, 65, 0.45)
 end
 
+local function yeetVehiclesInRadius(player)
+  local targets = getVehiclesInRadius(player:getPosition(), effectRadius, player:getID())
+  for _, target in ipairs(targets) do
+    yeetVehicle(target.vehicle)
+  end
+  return #targets
+end
+
 local function triggerShockwave()
   local player = be:getPlayerVehicle(0)
   if not player then return end
@@ -251,8 +246,7 @@ local function triggerRandomChaosEffect()
   local choice = effects[math.random(1, #effects)]
   if choice == 'yeet' then
     local player = be:getPlayerVehicle(0)
-    local nearest = player and findNearestVehicle(player)
-    if nearest then yeetVehicle(nearest) end
+    if player then yeetVehiclesInRadius(player) end
   elseif choice == 'panic' then
     triggerTrafficPanic()
   elseif choice == 'shockwave' then
@@ -280,7 +274,7 @@ local function updateCarTornado(dt, player)
   if carTornado.elapsed < 0.15 or not player then return end
   carTornado.elapsed = 0
   local center = player:getPosition()
-  for _, vehicle in ipairs(getSpawnedAiTraffic(player:getID())) do
+  for _, vehicle in ipairs(getAllVehicles(player:getID())) do
     local pos = vehicle:getPosition()
     if pos then
       local dx, dy, dz = pos.x - center.x, pos.y - center.y, pos.z - center.z
@@ -489,12 +483,26 @@ end
 
 function M.yeetNearest()
   local player = be:getPlayerVehicle(0)
-  local nearest = player and findNearestVehicle(player)
-  if nearest then
-    yeetVehicle(nearest)
-  else
-    log('I', 'LXD_TrafficTakeover', 'No nearby vehicle to yeet.')
+  if not player then
+    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle before yeeting nearby vehicles.')
+    return
   end
+  local yeeted = yeetVehiclesInRadius(player)
+  if yeeted == 0 then
+    log('I', 'LXD_TrafficTakeover', 'No vehicles within ' .. effectRadius .. 'm to yeet.')
+    return
+  end
+  log('I', 'LXD_TrafficTakeover', 'Yeeted ' .. yeeted .. ' nearby vehicle(s).')
+end
+
+function M.setEffectRadius(radius)
+  local value = tonumber(radius)
+  if not value then
+    log('W', 'LXD_TrafficTakeover', 'Effect radius must be a number.')
+    return
+  end
+  effectRadius = math.max(5, math.min(100, value))
+  pushState()
 end
 
 function M.toggleCarTornado(enabled)
@@ -563,7 +571,7 @@ function M.fireVehicleGun()
       local pos = target:getPosition()
       if pos then
         local dx, dy, dz = pos.x - playerPos.x, pos.y - playerPos.y, pos.z - playerPos.z
-        if dx * dx + dy * dy + dz * dz <= MAX_DISTANCE * MAX_DISTANCE then
+        if dx * dx + dy * dy + dz * dz <= effectRadius * effectRadius then
           target:queueLuaCommand('fire.explodeVehicle()')
           exploded = exploded + 1
         end
@@ -571,7 +579,7 @@ function M.fireVehicleGun()
     end
   end
   if exploded == 0 then
-    log('I', 'LXD_TrafficTakeover', 'No vehicles within 30m to explode.')
+    log('I', 'LXD_TrafficTakeover', 'No vehicles within ' .. effectRadius .. 'm to explode.')
     return
   end
 
