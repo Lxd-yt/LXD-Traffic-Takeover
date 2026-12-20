@@ -1,0 +1,7 @@
+{
+  "name": "LXD Chaos HUD",
+  "author": "Lxd-yt",
+  "version": "0.9",
+  "description": "Vehicle takeover and chaos controls.",
+  "domElement": "<lxd-chaos-hud></lxd-chaos-hud>"
+}

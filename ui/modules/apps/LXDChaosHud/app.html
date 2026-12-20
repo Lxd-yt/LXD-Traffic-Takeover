@@ -1,0 +1,59 @@
+<div class="lxd-chaos-hud">
+  <style>
+    .lxd-chaos-hud {
+      box-sizing: border-box;
+      padding: 12px;
+      color: #f3f5f8;
+      background: rgba(15, 19, 26, 0.92);
+      border: 1px solid rgba(93, 196, 255, 0.55);
+      border-radius: 8px;
+      font: 13px/1.35 sans-serif;
+      min-width: 230px;
+    }
+    .lxd-chaos-hud h3 {
+      margin: 0 0 8px;
+      color: #65c7ff;
+      font-size: 15px;
+    }
+    .lxd-chaos-hud .lxd-status {
+      margin-bottom: 9px;
+      color: #b7c1cc;
+    }
+    .lxd-chaos-hud .lxd-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .lxd-chaos-hud button {
+      padding: 7px 6px;
+      color: #f3f5f8;
+      background: #293746;
+      border: 1px solid #465b70;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .lxd-chaos-hud button:hover {
+      background: #36506a;
+    }
+    .lxd-chaos-hud button.lxd-flight {
+      width: 100%;
+      margin-bottom: 8px;
+      background: #12618d;
+    }
+  </style>
+  <h3>LXD Chaos</h3>
+  <div class="lxd-status">{{nearestText}}</div>
+  <button class="lxd-flight" ng-click="toggleFlight()">
+    {{flightEnabled ? 'Disable WASD Flight' : 'Enable WASD Flight'}}
+  </button>
+  <div class="lxd-grid">
+    <button ng-click="runAction('boostPlayer')">Boost</button>
+    <button ng-click="runAction('launchPlayer')">Launch</button>
+    <button ng-click="runAction('toggleForceField')">Force Field</button>
+    <button ng-click="runAction('explodePlayer')">Explode My Car</button>
+    <button ng-click="dropVehicle('pickup')">Drop Pickup</button>
+    <button ng-click="dropVehicle('covet')">Drop Covet</button>
+    <button ng-click="runAction('fireVehicleGun')">Vehicle Gun</button>
+    <button ng-click="runAction('pulseTraffic')">Traffic Surge</button>
+  </div>
+</div>

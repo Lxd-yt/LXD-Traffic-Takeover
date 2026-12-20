@@ -1,4 +1,4 @@
--- LXD Traffic Takeover v0.8 - persistent released AI + reset recovery
+-- LXD Traffic Takeover v0.9 - pursuit-aware takeover + chaos HUD controls
 local M = {}
 
 local MAX_DISTANCE = 30 -- meters
@@ -13,6 +13,13 @@ local state = {
   mood = 'traffic', -- 'traffic' | 'span' | 'flee'
   nearestId = nil,
   nearestDist = nil
+}
+
+local flight = {
+  enabled = false,
+  forward = 0,
+  right = 0,
+  vertical = 0
 }
 
 local function nowSec()
@@ -61,7 +68,6 @@ local function syncTrafficAnchor(newVehId)
         gameplay_traffic.onVehicleSwitched(newVehId)
       end
     end)
-    removeFromTrafficManager(newVehId)
   end
 
   if scenetree and scenetree.findObject then
@@ -72,6 +78,40 @@ local function syncTrafficAnchor(newVehId)
       end
     end)
   end
+end
+
+local function clampAxis(value)
+  local axis = tonumber(value) or 0
+  return math.max(-1, math.min(1, axis))
+end
+
+local function applyFlightInput(player, dtReal)
+  if not flight.enabled or not player or not player.applyImpulse then return end
+
+  local forward = player:getDirectionVector()
+  local worldUp = vec3(0, 0, 1)
+  local right = forward:cross(worldUp)
+  local dt = math.max(0, math.min(tonumber(dtReal) or 0, 0.05))
+  if dt == 0 then return end
+
+  local horizontal = forward * flight.forward + right * flight.right
+  local impulse = horizontal * (12000 * dt) + worldUp * ((1 + flight.vertical) * 12000 * dt)
+  player:applyImpulse(player:getPosition(), impulse)
+end
+
+local function callFunstuff(action)
+  if not core_funstuff and extensions and extensions.load then
+    extensions.load('core_funstuff')
+  end
+
+  local fn = core_funstuff and core_funstuff[action]
+  if type(fn) ~= 'function' then
+    log('W', 'LXD_TrafficTakeover', 'BeamNG fun action unavailable: ' .. action)
+    return false
+  end
+
+  fn()
+  return true
 end
 
 local function findNearestVehicle(player)
@@ -136,8 +176,8 @@ function M.takeNearest()
 
   local bestId = best:getID()
 
-  -- 1. Disable AI on target before seat switch
-  removeFromTrafficManager(bestId)
+  -- Keep the active player vehicle in the traffic registry so police can
+  -- continue tracking it. Vehicles returned to AI are removed below.
   best:queueLuaCommand('ai.setMode("disabled")')
   be:enterVehicle(0, best)
   -- Reapply after seat change in case traffic hooks re-enable AI
@@ -185,12 +225,83 @@ function M.returnToOriginal()
     applyMoodToVehicle(current, state.mood)
   end
 
-  removeFromTrafficManager(state.originalVehId)
   orig:queueLuaCommand('ai.setMode("disabled")')
   be:enterVehicle(0, orig)
   state.currentVehId = state.originalVehId
   syncTrafficAnchor(state.originalVehId)
   pushState()
+end
+
+function M.setFlightEnabled(enabled)
+  flight.enabled = enabled == true
+  if not flight.enabled then
+    flight.forward = 0
+    flight.right = 0
+    flight.vertical = 0
+  end
+end
+
+function M.setFlightInput(forward, right, vertical)
+  flight.forward = clampAxis(forward)
+  flight.right = clampAxis(right)
+  flight.vertical = clampAxis(vertical)
+end
+
+function M.boostPlayer()
+  callFunstuff('boost')
+end
+
+function M.launchPlayer()
+  callFunstuff('flingUpward')
+end
+
+function M.explodePlayer()
+  callFunstuff('explodeVehicle')
+end
+
+function M.toggleForceField()
+  callFunstuff('toggleForceField')
+end
+
+function M.dropVehicle(model)
+  local player = be:getPlayerVehicle(0)
+  if not player then
+    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle before dropping one.')
+    return
+  end
+
+  if model ~= 'pickup' and model ~= 'covet' then
+    log('W', 'LXD_TrafficTakeover', 'Unsupported drop vehicle: ' .. tostring(model))
+    return
+  end
+
+  if not core_vehicles or type(core_vehicles.spawnNewVehicle) ~= 'function' then
+    log('W', 'LXD_TrafficTakeover', 'BeamNG vehicle spawning is unavailable.')
+    return
+  end
+
+  local pos = player:getPosition() + vec3(0, 0, 18)
+  core_vehicles.spawnNewVehicle(model, {
+    pos = pos,
+    rot = quat(0, 0, 0, 1),
+    autoEnterVehicle = false
+  })
+end
+
+function M.fireVehicleGun()
+  local player = be:getPlayerVehicle(0)
+  if not player then
+    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle before firing.')
+    return
+  end
+
+  local target = findNearestVehicle(player)
+  if not target then
+    log('I', 'LXD_TrafficTakeover', 'No other vehicle within 30m to target.')
+    return
+  end
+
+  target:queueLuaCommand('fire.explodeVehicle()')
 end
 
 function M.onVehicleResetted(id)
@@ -242,6 +353,8 @@ end
 function M.onUpdate(dtReal)
   local player = be:getPlayerVehicle(0)
   if not player then return end
+  applyFlightInput(player, dtReal)
+
   local best, dist = findNearestVehicle(player)
   local newNearestId = best and best:getID() or nil
   local newDist = dist and math.floor(dist) or nil
