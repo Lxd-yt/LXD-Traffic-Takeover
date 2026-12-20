@@ -6,6 +6,10 @@
   "version": "0.9",
   "description": "Vehicle takeover and chaos controls.",
   "domElement": "<lxd-chaos-hud></lxd-chaos-hud>",
+  "css": {
+    "width": "260px",
+    "height": "300px"
+  },
   "types": [
     "ui.apps.categories.utility"
   ],
