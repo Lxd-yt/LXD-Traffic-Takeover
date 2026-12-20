@@ -1,4 +1,4 @@
--- LXD Traffic Takeover v0.9 - pursuit-aware takeover + chaos HUD controls
+-- LXD Traffic Takeover v0.10 - force field and timed prop-drop controls
 local M = {}
 
 local MAX_DISTANCE = 30 -- meters
@@ -15,12 +15,23 @@ local state = {
   nearestDist = nil
 }
 
-local flight = {
+local forceField = {
   enabled = false,
-  forward = 0,
-  right = 0,
-  vertical = 0
+  mode = 'repel',
+  strength = 1
 }
+
+local dropper = {
+  enabled = false,
+  amount = 3,
+  interval = 2,
+  model = 'trashbin',
+  elapsed = 0,
+  spawned = {}
+}
+
+local MAX_DROPPED_PROPS = 50
+local PROP_LIFETIME = 30
 
 local function nowSec()
   if os and os.clock then
@@ -38,7 +49,14 @@ local function pushState()
       streak = state.streak,
       mood = state.mood,
       nearestId = state.nearestId,
-      nearestDist = state.nearestDist
+      nearestDist = state.nearestDist,
+      forceFieldEnabled = forceField.enabled,
+      forceFieldMode = forceField.mode,
+      forceFieldStrength = forceField.strength,
+      dropperEnabled = dropper.enabled,
+      dropAmount = dropper.amount,
+      dropInterval = dropper.interval,
+      dropModel = dropper.model
     })
   end
 end
@@ -80,23 +98,70 @@ local function syncTrafficAnchor(newVehId)
   end
 end
 
-local function clampAxis(value)
-  local axis = tonumber(value) or 0
-  return math.max(-1, math.min(1, axis))
+local function updateForceFieldMultiplier()
+  if not gameplay_forceField and extensions and extensions.load then
+    extensions.load('gameplay_forceField')
+  end
+  if gameplay_forceField and gameplay_forceField.setForceMultiplier then
+    local direction = forceField.mode == 'attract' and -1 or 1
+    gameplay_forceField.setForceMultiplier(direction * forceField.strength)
+  end
 end
 
-local function applyFlightInput(player, dtReal)
-  if not flight.enabled or not player or not player.applyImpulse then return end
+local function spawnDropProp(player)
+  if #dropper.spawned >= MAX_DROPPED_PROPS then return false end
+  if not core_vehicles or type(core_vehicles.spawnNewVehicle) ~= 'function' then
+    if extensions and extensions.load then extensions.load('core_vehicles') end
+  end
+  if not core_vehicles or type(core_vehicles.spawnNewVehicle) ~= 'function' then
+    log('W', 'LXD_TrafficTakeover', 'BeamNG prop spawning is unavailable.')
+    return false
+  end
 
-  local forward = player:getDirectionVector()
-  local worldUp = vec3(0, 0, 1)
-  local right = forward:cross(worldUp)
-  local dt = math.max(0, math.min(tonumber(dtReal) or 0, 0.05))
-  if dt == 0 then return end
+  local pos = player:getPosition() + player:getDirectionVector() * 5 + vec3(0, 0, 12)
+  local prop = core_vehicles.spawnNewVehicle(dropper.model, {
+    pos = pos,
+    rot = quat(0, 0, 0, 1),
+    autoEnterVehicle = false
+  })
+  if not prop then
+    log('W', 'LXD_TrafficTakeover', 'Failed to spawn prop model: ' .. dropper.model)
+    return false
+  end
 
-  local horizontal = forward * flight.forward + right * flight.right
-  local impulse = horizontal * (12000 * dt) + worldUp * ((1 + flight.vertical) * 12000 * dt)
-  player:applyImpulse(player:getPosition(), impulse)
+  table.insert(dropper.spawned, {
+    id = prop:getID(),
+    age = 0
+  })
+  return true
+end
+
+local function updateDropper(dtSim, player)
+  for i = #dropper.spawned, 1, -1 do
+    local item = dropper.spawned[i]
+    item.age = item.age + dtSim
+    if item.age >= PROP_LIFETIME then
+      local prop = be:getObjectByID(item.id)
+      if prop then prop:delete() end
+      table.remove(dropper.spawned, i)
+    end
+  end
+
+  if not dropper.enabled or not player then return end
+  dropper.elapsed = dropper.elapsed + dtSim
+  if dropper.elapsed < dropper.interval then return end
+
+  dropper.elapsed = 0
+  for _ = 1, dropper.amount do
+    if not spawnDropProp(player) then
+      if #dropper.spawned >= MAX_DROPPED_PROPS then
+        log('W', 'LXD_TrafficTakeover', 'Prop dropper reached its 50-prop safety limit.')
+        dropper.enabled = false
+        pushState()
+      end
+      break
+    end
+  end
 end
 
 local function callFunstuff(action)
@@ -232,19 +297,43 @@ function M.returnToOriginal()
   pushState()
 end
 
-function M.setFlightEnabled(enabled)
-  flight.enabled = enabled == true
-  if not flight.enabled then
-    flight.forward = 0
-    flight.right = 0
-    flight.vertical = 0
+function M.setForceField(mode, enabled, strength)
+  if mode == 'attract' or mode == 'repel' then
+    forceField.mode = mode
   end
+  if strength ~= nil then
+    forceField.strength = math.max(0.1, math.min(5, tonumber(strength) or forceField.strength))
+  end
+  if enabled ~= nil then
+    forceField.enabled = enabled == true
+  end
+
+  updateForceFieldMultiplier()
+  if gameplay_forceField then
+    if forceField.enabled then
+      gameplay_forceField.activate()
+    else
+      gameplay_forceField.deactivate()
+    end
+  end
+  pushState()
 end
 
-function M.setFlightInput(forward, right, vertical)
-  flight.forward = clampAxis(forward)
-  flight.right = clampAxis(right)
-  flight.vertical = clampAxis(vertical)
+function M.setDropper(enabled, amount, interval, model)
+  if amount ~= nil then
+    dropper.amount = math.floor(math.max(1, math.min(10, tonumber(amount) or dropper.amount)))
+  end
+  if interval ~= nil then
+    dropper.interval = math.max(0.5, math.min(10, tonumber(interval) or dropper.interval))
+  end
+  if model == 'trashbin' or model == 'streetlight' then
+    dropper.model = model
+  end
+  if enabled ~= nil then
+    dropper.enabled = enabled == true
+    dropper.elapsed = 0
+  end
+  pushState()
 end
 
 function M.boostPlayer()
@@ -255,39 +344,6 @@ function M.launchPlayer()
   callFunstuff('flingUpward')
 end
 
-function M.explodePlayer()
-  callFunstuff('explodeVehicle')
-end
-
-function M.toggleForceField()
-  callFunstuff('toggleForceField')
-end
-
-function M.dropVehicle(model)
-  local player = be:getPlayerVehicle(0)
-  if not player then
-    log('W', 'LXD_TrafficTakeover', 'Get into a vehicle before dropping one.')
-    return
-  end
-
-  if model ~= 'pickup' and model ~= 'covet' then
-    log('W', 'LXD_TrafficTakeover', 'Unsupported drop vehicle: ' .. tostring(model))
-    return
-  end
-
-  if not core_vehicles or type(core_vehicles.spawnNewVehicle) ~= 'function' then
-    log('W', 'LXD_TrafficTakeover', 'BeamNG vehicle spawning is unavailable.')
-    return
-  end
-
-  local pos = player:getPosition() + vec3(0, 0, 18)
-  core_vehicles.spawnNewVehicle(model, {
-    pos = pos,
-    rot = quat(0, 0, 0, 1),
-    autoEnterVehicle = false
-  })
-end
-
 function M.fireVehicleGun()
   local player = be:getPlayerVehicle(0)
   if not player then
@@ -295,13 +351,27 @@ function M.fireVehicleGun()
     return
   end
 
-  local target = findNearestVehicle(player)
-  if not target then
-    log('I', 'LXD_TrafficTakeover', 'No other vehicle within 30m to target.')
+  local playerPos = player:getPosition()
+  local exploded = 0
+  for i = 0, be:getObjectCount() - 1 do
+    local target = be:getObject(i)
+    if target and target:getID() ~= player:getID() then
+      local pos = target:getPosition()
+      if pos then
+        local dx, dy, dz = pos.x - playerPos.x, pos.y - playerPos.y, pos.z - playerPos.z
+        if dx * dx + dy * dy + dz * dz <= MAX_DISTANCE * MAX_DISTANCE then
+          target:queueLuaCommand('fire.explodeVehicle()')
+          exploded = exploded + 1
+        end
+      end
+    end
+  end
+  if exploded == 0 then
+    log('I', 'LXD_TrafficTakeover', 'No vehicles within 30m to explode.')
     return
   end
 
-  target:queueLuaCommand('fire.explodeVehicle()')
+  log('I', 'LXD_TrafficTakeover', 'Exploded ' .. exploded .. ' nearby vehicle(s).')
 end
 
 function M.onVehicleResetted(id)
@@ -352,8 +422,8 @@ end
 
 function M.onUpdate(dtReal)
   local player = be:getPlayerVehicle(0)
+  updateDropper(dtReal or 0, player)
   if not player then return end
-  applyFlightInput(player, dtReal)
 
   local best, dist = findNearestVehicle(player)
   local newNearestId = best and best:getID() or nil
@@ -369,6 +439,19 @@ end
 function M.getState()
   pushState()
   return state
+end
+
+function M.onClientEndMission()
+  dropper.enabled = false
+  for i = #dropper.spawned, 1, -1 do
+    local prop = be:getObjectByID(dropper.spawned[i].id)
+    if prop then prop:delete() end
+    table.remove(dropper.spawned, i)
+  end
+  if forceField.enabled and gameplay_forceField then
+    gameplay_forceField.deactivate()
+  end
+  forceField.enabled = false
 end
 
 return M
