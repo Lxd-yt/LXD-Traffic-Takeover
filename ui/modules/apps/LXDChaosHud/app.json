@@ -1,7 +1,15 @@
 {
   "name": "LXD Chaos HUD",
+  "appName": "lxdChaosHud",
+  "directive": "lxdChaosHud",
   "author": "Lxd-yt",
   "version": "0.9",
   "description": "Vehicle takeover and chaos controls.",
-  "domElement": "<lxd-chaos-hud></lxd-chaos-hud>"
+  "domElement": "<lxd-chaos-hud></lxd-chaos-hud>",
+  "types": [
+    "ui.apps.categories.utility"
+  ],
+  "category": "LXD",
+  "isAuxiliary": false,
+  "interactive": "yes"
 }
