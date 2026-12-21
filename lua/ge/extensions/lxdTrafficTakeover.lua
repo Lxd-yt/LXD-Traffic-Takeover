@@ -527,15 +527,10 @@ function M.dropVehiclesOnPlayer(count)
   local targets = {}
   for _, vehicle in ipairs(getAllVehicles(player:getID())) do
     local pos = vehicle:getPosition()
-    local rotation = vehicle.getRotation and vehicle:getRotation() or nil
-    if pos and rotation and vehicle.setPositionRotation and not droppedVehicles[vehicle:getID()] then
+    if pos and vehicle.setPositionRotation and not droppedVehicles[vehicle:getID()] then
       local dx, dy, dz = pos.x - playerPos.x, pos.y - playerPos.y, pos.z - playerPos.z
       targets[#targets + 1] = {
         vehicle = vehicle,
-        position = {x = pos.x, y = pos.y, z = pos.z},
-        rotation = {x = rotation.x, y = rotation.y, z = rotation.z, w = rotation.w},
-        wasAiTraffic = gameplay_traffic and gameplay_traffic.trafficData
-          and gameplay_traffic.trafficData[vehicle:getID()] ~= nil or false,
         distance2 = dx * dx + dy * dy + dz * dz
       }
     end
@@ -562,11 +557,7 @@ function M.dropVehiclesOnPlayer(count)
     local y = playerPos.y + (row - 2) * 3.5
     local z = playerPos.z + 18 + layer * 6
 
-    droppedVehicles[vehicle:getID()] = {
-      position = target.position,
-      rotation = target.rotation,
-      wasAiTraffic = target.wasAiTraffic
-    }
+    droppedVehicles[vehicle:getID()] = true
     vehicle:queueLuaCommand('ai.setMode("disabled")')
     removeFromTrafficManager(vehicle:getID())
     vehicle:setPositionRotation(x, y, z, 0, 0, 0, 1)
@@ -579,20 +570,48 @@ end
 function M.respawnDroppedVehicles()
   local restored = 0
   local missing = 0
+  local failed = 0
+  local player = be:getPlayerVehicle(0)
+  local trafficApi = gameplay_traffic
+  if not trafficApi and extensions and extensions.load then
+    extensions.load('gameplay_traffic')
+    trafficApi = gameplay_traffic
+  end
 
-  for id, saved in pairs(droppedVehicles) do
+  local roadMap = map and map.getMap and map.getMap()
+  local roadMapAvailable = roadMap and roadMap.nodes and next(roadMap.nodes) ~= nil
+  if not player or not trafficApi or not trafficApi.insertTraffic or not trafficApi.forceTeleport or not roadMapAvailable then
+    log('E', 'LXD_TrafficTakeover', 'Cannot respawn dropped cars onto roads: traffic or road map APIs are unavailable.')
+    return
+  end
+
+  if trafficApi.setFocus then
+    trafficApi.setFocus('vehicle', {vehId = player:getID()})
+  end
+
+  for id in pairs(droppedVehicles) do
     local vehicle = be:getObjectByID(id)
     if vehicle then
-      vehicle:setPositionRotation(
-        saved.position.x, saved.position.y, saved.position.z,
-        saved.rotation.x, saved.rotation.y, saved.rotation.z, saved.rotation.w)
-      if saved.wasAiTraffic then
-        applyMoodToVehicle(vehicle, state.mood)
-      else
-        vehicle:queueLuaCommand('ai.setMode("disabled")')
+      local trafficData = trafficApi.getTrafficData and trafficApi.getTrafficData() or {}
+      local inserted, insertErr = true, nil
+      if not trafficData[id] then
+        inserted, insertErr = pcall(trafficApi.insertTraffic, id, false, true)
       end
-      droppedVehicles[id] = nil
-      restored = restored + 1
+
+      local placed, placeErr = false, nil
+      if inserted then
+        placed, placeErr = pcall(trafficApi.forceTeleport, id, nil, nil, 30, 250, 80)
+      end
+      if inserted and placed then
+        applyMoodToVehicle(vehicle, 'traffic')
+        droppedVehicles[id] = nil
+        restored = restored + 1
+      else
+        if trafficApi.removeTraffic then trafficApi.removeTraffic(id) end
+        failed = failed + 1
+        local err = insertErr or placeErr
+        log('E', 'LXD_TrafficTakeover', 'Could not restore dropped vehicle #' .. id .. ': ' .. tostring(err))
+      end
     else
       missing = missing + 1
     end
@@ -605,6 +624,9 @@ function M.respawnDroppedVehicles()
   end
   if missing > 0 then
     log('W', 'LXD_TrafficTakeover', missing .. ' dropped vehicle(s) no longer exist and could not be respawned.')
+  end
+  if failed > 0 then
+    log('W', 'LXD_TrafficTakeover', failed .. ' dropped vehicle(s) could not be placed safely; they remain available to retry.')
   end
   pushState()
 end

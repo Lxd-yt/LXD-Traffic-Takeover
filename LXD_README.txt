@@ -2,7 +2,7 @@ LXD Traffic Takeover v0.16
 
 What's new:
 - Added a dropper button and 1-65 car count slider to drop currently spawned vehicles above the player; with 50 parked cars spawned, up to 65 are available, and it drops fewer if fewer cars are loaded.
-- Added a respawn button that returns dropped vehicles to their saved positions and rotations.
+- Improved the respawn button: dropped vehicles are now returned to safe road positions with spacing, re-added to traffic management, and set driving in traffic mode.
 - Car Tornado now affects every spawned vehicle, including parked cars outside the AI traffic manager.
 - Added a 5–100 meter target-radius slider for Yeet and Explode; both actions now affect every vehicle inside the selected radius.
 - Fixed player vehicles fighting traffic AI for control: entered vehicles are removed from the AI-managed traffic pool, and the repeating control watchdog was removed.

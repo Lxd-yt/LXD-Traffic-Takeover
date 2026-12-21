@@ -4,4 +4,4 @@ BeamNG.drive traffic vehicle takeover mod.
 
 The mod source and installable ZIP contents are in this repository. Install the release ZIP in your BeamNG user folder's `mods` directory without extracting it.
 
-Version 0.16 makes Car Tornado affect every spawned vehicle, including parked cars, adds a 5-100 m target-radius slider for multi-vehicle Yeet and Explode actions, lets you drop up to 65 currently spawned cars above your vehicle, and adds a button to return dropped cars to their saved positions. To open the app, add **LXD Chaos HUD** from the in-game UI Apps menu.
+Version 0.16 makes Car Tornado affect every spawned vehicle, including parked cars, adds a 5-100 m target-radius slider for multi-vehicle Yeet and Explode actions, lets you drop up to 65 currently spawned cars above your vehicle, and adds a road-safe respawn button that resumes traffic AI. To open the app, add **LXD Chaos HUD** from the in-game UI Apps menu.
