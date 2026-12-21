@@ -115,6 +115,9 @@
     <input type="range" min="1" max="65" step="1" ng-model="vehicleDropCount">
     <p>Up to 65 are available when 50 parked cars are spawned; otherwise it drops only available cars.</p>
     <button ng-click="dropVehiclesOnPlayer()">Drop Spawned Cars on Me</button>
+    <button ng-click="respawnDroppedVehicles()" ng-disabled="!droppedVehicleCount">
+      Respawn Dropped Cars ({{droppedVehicleCount}})
+    </button>
     <button ng-click="runAction('shockwave')">Shockwave</button>
     <button class="lxd-emergency" ng-click="emergencyStop()">EMERGENCY STOP</button>
   </div>

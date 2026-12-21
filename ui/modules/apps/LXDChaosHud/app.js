@@ -10,6 +10,7 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
       scope.forceFieldStrength = 1;
       scope.effectRadius = 30;
       scope.vehicleDropCount = 15;
+      scope.droppedVehicleCount = 0;
       scope.trafficFrozen = false;
       scope.carTornado = false;
       scope.chaosRoulette = false;
@@ -36,6 +37,10 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
 
       scope.dropVehiclesOnPlayer = function() {
         callLua('dropVehiclesOnPlayer(' + Number(scope.vehicleDropCount) + ')');
+      };
+
+      scope.respawnDroppedVehicles = function() {
+        callLua('respawnDroppedVehicles()');
       };
 
       scope.runAction = function(action) {
@@ -81,6 +86,7 @@ angular.module('beamng.apps').directive('lxdChaosHud', function() {
           scope.forceFieldMode = data.forceFieldMode || 'repel';
           scope.forceFieldStrength = data.forceFieldStrength || 1;
           scope.effectRadius = data.effectRadius || 30;
+          scope.droppedVehicleCount = data.droppedVehicleCount || 0;
           scope.trafficFrozen = data.trafficFrozen === true;
           scope.carTornado = data.carTornado === true;
           scope.chaosRoulette = data.chaosRoulette === true;

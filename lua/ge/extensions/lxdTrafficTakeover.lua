@@ -38,6 +38,7 @@ local chaosRoulette = {
 local frozenVehicles = {}
 local resetGuard = {}
 local chaosMeter = 0
+local droppedVehicles = {}
 
 local CHAOS_RADIUS = 40
 local telemetryElapsed = 0
@@ -65,6 +66,11 @@ local function pushState()
       nearestId = state.nearestId,
       nearestDist = state.nearestDist,
       effectRadius = effectRadius,
+      droppedVehicleCount = (function()
+        local count = 0
+        for _ in pairs(droppedVehicles) do count = count + 1 end
+        return count
+      end)(),
       forceFieldEnabled = forceField.enabled,
       forceFieldMode = forceField.mode,
       forceFieldStrength = forceField.strength,
@@ -521,9 +527,17 @@ function M.dropVehiclesOnPlayer(count)
   local targets = {}
   for _, vehicle in ipairs(getAllVehicles(player:getID())) do
     local pos = vehicle:getPosition()
-    if pos then
+    local rotation = vehicle.getRotation and vehicle:getRotation() or nil
+    if pos and rotation and vehicle.setPositionRotation and not droppedVehicles[vehicle:getID()] then
       local dx, dy, dz = pos.x - playerPos.x, pos.y - playerPos.y, pos.z - playerPos.z
-      targets[#targets + 1] = {vehicle = vehicle, distance2 = dx * dx + dy * dy + dz * dz}
+      targets[#targets + 1] = {
+        vehicle = vehicle,
+        position = {x = pos.x, y = pos.y, z = pos.z},
+        rotation = {x = rotation.x, y = rotation.y, z = rotation.z, w = rotation.w},
+        wasAiTraffic = gameplay_traffic and gameplay_traffic.trafficData
+          and gameplay_traffic.trafficData[vehicle:getID()] ~= nil or false,
+        distance2 = dx * dx + dy * dy + dz * dz
+      }
     end
   end
 
@@ -538,7 +552,8 @@ function M.dropVehiclesOnPlayer(count)
   end
 
   for i = 1, dropCount do
-    local vehicle = targets[i].vehicle
+    local target = targets[i]
+    local vehicle = target.vehicle
     local gridIndex = i - 1
     local column = gridIndex % 5
     local row = math.floor(gridIndex / 5) % 5
@@ -547,12 +562,51 @@ function M.dropVehiclesOnPlayer(count)
     local y = playerPos.y + (row - 2) * 3.5
     local z = playerPos.z + 18 + layer * 6
 
+    droppedVehicles[vehicle:getID()] = {
+      position = target.position,
+      rotation = target.rotation,
+      wasAiTraffic = target.wasAiTraffic
+    }
     vehicle:queueLuaCommand('ai.setMode("disabled")')
     removeFromTrafficManager(vehicle:getID())
     vehicle:setPositionRotation(x, y, z, 0, 0, 0, 1)
   end
 
   log('I', 'LXD_TrafficTakeover', 'Dropped ' .. dropCount .. ' spawned vehicle(s) above you.')
+  pushState()
+end
+
+function M.respawnDroppedVehicles()
+  local restored = 0
+  local missing = 0
+
+  for id, saved in pairs(droppedVehicles) do
+    local vehicle = be:getObjectByID(id)
+    if vehicle then
+      vehicle:setPositionRotation(
+        saved.position.x, saved.position.y, saved.position.z,
+        saved.rotation.x, saved.rotation.y, saved.rotation.z, saved.rotation.w)
+      if saved.wasAiTraffic then
+        applyMoodToVehicle(vehicle, state.mood)
+      else
+        vehicle:queueLuaCommand('ai.setMode("disabled")')
+      end
+      droppedVehicles[id] = nil
+      restored = restored + 1
+    else
+      missing = missing + 1
+    end
+  end
+
+  if restored == 0 then
+    log('I', 'LXD_TrafficTakeover', 'No dropped vehicles are available to respawn.')
+  else
+    log('I', 'LXD_TrafficTakeover', 'Respawned ' .. restored .. ' dropped vehicle(s).')
+  end
+  if missing > 0 then
+    log('W', 'LXD_TrafficTakeover', missing .. ' dropped vehicle(s) no longer exist and could not be respawned.')
+  end
+  pushState()
 end
 
 function M.toggleCarTornado(enabled)
